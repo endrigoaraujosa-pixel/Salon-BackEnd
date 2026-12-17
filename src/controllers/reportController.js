@@ -1404,7 +1404,8 @@ const relatorioComparativoDesempenho = async (req, res) => {
       receita_produtos: 0,
       quantidade_total: 0,
       ticket_medio: 0,
-      conversao: 0,
+      atendimentos_concluidos: 0,
+      vendas_pagas: 0,
       conversao_numerador: new Set(),
       conversao_denominador: new Set(),
       transacoes: new Set(),
@@ -1526,6 +1527,7 @@ const relatorioComparativoDesempenho = async (req, res) => {
         if (ag.status !== 'cancelado' && lines.length) period.conversao_denominador.add(transactionId);
         if (isConcluded && lines.length) period.conversao_numerador.add(transactionId);
         if (!isConcluded || !lines.length) continue;
+        period.atendimentos_concluidos++;
         lines.forEach(({ item, service, categoryId, categoryName, personId }) => {
           const cat = categoryName !== 'Sem categoria' ? categoryName : 'Sem categoria';
           addLine(period, {
@@ -1577,6 +1579,7 @@ const relatorioComparativoDesempenho = async (req, res) => {
         if (venda.status !== 'cancelado' && lines.length) period.conversao_denominador.add(transactionId);
         if (isPaid && lines.length) period.conversao_numerador.add(transactionId);
         if (!isPaid || !lines.length) continue;
+        period.vendas_pagas++;
         lines.forEach(({ item, product, categoryId, categoryName, personId }) => {
           const quantity = Number(item.quantidade || 0);
           const value = item.subtotal !== undefined && item.subtotal !== null
@@ -1617,6 +1620,10 @@ const relatorioComparativoDesempenho = async (req, res) => {
         quantidade_total: period.quantidade_total,
         ticket_medio: period.ticket_medio,
         taxa_conversao: period.taxa_conversao,
+        atendimentos_concluidos: period.atendimentos_concluidos,
+        vendas_pagas: period.vendas_pagas,
+        operacoes_finalizadas: period.conversao_numerador.size,
+        operacoes_validas: period.conversao_denominador.size,
         itens: finalizeMap(period.itens),
         categorias: finalizeMap(period.categorias),
         equipe: finalizeMap(period.equipe),
