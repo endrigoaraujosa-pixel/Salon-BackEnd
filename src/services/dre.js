@@ -1,3 +1,4 @@
+import { formatAgendaDate } from '../utils/agendaDateTime.js';
 import { allocateMoney, reportCardFee } from './reportCardFees.js';
 // Pure calculation: the report never creates rates, payments or accounting entries.
 const num = value => Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -5,7 +6,10 @@ const present = value => value !== null && value !== undefined && value !== '' &
 const money = value => Math.round((num(value) + Number.EPSILON) * 100) / 100;
 const sum = rows => money(rows.reduce((total, row) => total + num(row.valor), 0));
 const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-const date = value => value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10);
+// Datas civis de documentos não carregam fuso. Instantes seguem o calendário da Agenda.
+const date = value => value instanceof Date || /T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(value)
+  ? formatAgendaDate(value)
+  : String(value || '').slice(0, 10);
 const json = value => { try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; } };
 const array = value => { const parsed = json(value); return Array.isArray(parsed) ? parsed.filter(Boolean) : []; };
 const mapById = rows => new Map(rows.map(row => [String(row.id), row]));

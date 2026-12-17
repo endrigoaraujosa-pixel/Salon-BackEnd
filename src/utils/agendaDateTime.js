@@ -62,9 +62,19 @@ export const formatAgendaDateTime = (value) => {
 };
 
 
+// Período civil da Agenda: da meia-noite inicial até antes da próxima meia-noite.
+export function buildAgendaPeriodRange(first, last = first) {
+  const next = new Date(last + 'T00:00:00Z');
+  next.setUTCDate(next.getUTCDate() + 1);
+  return {
+    start: normalizeAgendaDateTime(first + 'T00:00:00'),
+    endExclusive: normalizeAgendaDateTime(next.toISOString().slice(0, 10) + 'T00:00:00')
+  };
+}
+
 export const buildAgendaDayRange = (date) => ({
   start: normalizeAgendaDateTime(`${date}T00:00:00`),
-  end: normalizeAgendaDateTime(`${date}T23:59:59`)
+  end: normalizeAgendaDateTime(`${date}T23:59:59.999`)
 });
 
 export const REMINDER_TYPES = {

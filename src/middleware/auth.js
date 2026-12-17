@@ -1,3 +1,4 @@
+import { expandReportPermissions } from '../security/reportPermissions.js';
 import { validateAccessSession } from '../security/sessions.js';
 import { isActiveUser } from '../security/accessPolicy.js';
 import jwt from 'jsonwebtoken';
@@ -50,6 +51,7 @@ const protect = async (req, res, next) => {
       pode_excluir_pagamento: user.pode_excluir_pagamento
     };
 
+    if (req.user.perfil) req.user.perfil.permissoes = expandReportPermissions(req.user.perfil.permissoes);
     next();
   } catch (error) {
     if (error.name === 'TokenExpiredError') {

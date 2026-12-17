@@ -1,3 +1,4 @@
+import { AGENDA_TIME_ZONE, buildAgendaPeriodRange } from '../utils/agendaDateTime.js';
 import { allocateCardFees, calculateCardFee } from '../services/reportCardFees.js';
 import { buildDre, validDrePeriod } from '../services/dre.js';
 import { Op } from 'sequelize';
@@ -15,6 +16,15 @@ import { getTaxaCartaoModel } from '../models/TaxaCartao.js';
 import { getServicoModel } from '../models/Servico.js';
 import { getConfiguracaoSistemaModel } from '../models/ConfiguracaoSistema.js';
 import { getColaboradorComissaoServicoModel } from '../models/ColaboradorComissaoServico.js';
+
+const agendaPeriod = (first, last) => {
+  const { start, endExclusive } = buildAgendaPeriodRange(first, last);
+  return { [Op.gte]: start, [Op.lt]: endExclusive };
+};
+const agendaFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: AGENDA_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit'
+});
+const toAgendaDate = value => value ? agendaFormatter.format(new Date(value)) : '';
 
 const normalizeName = (name) => {
   if (!name) return '';
@@ -713,9 +723,7 @@ const relatorioDre = async (req, res) => {
     return res.status(400).json({ detail: 'Situação financeira inválida para o DRE.' });
   }
   try {
-    const endExclusive = new Date(`${data_fim}T00:00:00Z`);
-    endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
-    const period = { [Op.gte]: `${data_inicio}T00:00:00`, [Op.lt]: `${endExclusive.toISOString().slice(0, 10)}T00:00:00` };
+    const period = agendaPeriod(data_inicio, data_fim);
     const active = { deletado: 'N' };
     // Document date is the available competence proxy; payment date must not
     // recognize the same expense again in a later month.
@@ -752,7 +760,7 @@ const relatorioCaixa = async (req, res) => {
   const { data_inicio, data_fim, colaborador_id, recebido_por_id, forma_pagamento, origem, cliente_id, status } = req.query;
   try {
     if (!data_inicio || !data_fim || data_inicio > data_fim) return res.status(400).json({ detail: 'Informe um período válido.' });
-    const period = { [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59.999`] };
+    const period = agendaPeriod(data_inicio, data_fim);
     const [agendamentosNoPeriodo, vendasNoPeriodo] = await Promise.all([
       getAgendamentoModel().findAll({ attributes: ['id'], where: { data_hora: period, deletado: 'N' } }),
       getVendaDiretaModel().findAll({ attributes: ['id'], where: { data_venda: period, deletado: 'N' } })
@@ -983,9 +991,7 @@ const relatorioProdutos = async (req, res) => {
   try {
     const where = { deletado: 'N' };
     if (data_inicio && data_fim) {
-      where.data_venda = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      where.data_venda = agendaPeriod(data_inicio, data_fim);
     }
 
     if (colaborador_id && colaborador_id !== 'todos') {
@@ -1196,9 +1202,7 @@ const relatorioServicos = async (req, res) => {
   try {
     const where = { deletado: 'N' };
     if (data_inicio && data_fim) {
-      where.data_hora = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      where.data_hora = agendaPeriod(data_inicio, data_fim);
     }
 
     if (cliente_id && cliente_id !== 'todos') {
@@ -1355,15 +1359,7 @@ const relatorioComparativoDesempenho = async (req, res) => {
     return res.status(400).json({ detail: 'Tipo de operação inválido.' });
   }
 
-  const makeRange = (start, end) => {
-    const endExclusive = new Date(`${end}T00:00:00Z`);
-    endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
-    return {
-      start,
-      end,
-      where: { [Op.gte]: `${start}T00:00:00`, [Op.lt]: `${endExclusive.toISOString().slice(0, 10)}T00:00:00` }
-    };
-  };
+  const makeRange = (start, end) => ({ start, end, where: agendaPeriod(start, end) });
   const ranges = {
     anterior: makeRange(anterior_inicio, anterior_fim),
     atual: makeRange(atual_inicio, atual_fim)
@@ -1371,15 +1367,7 @@ const relatorioComparativoDesempenho = async (req, res) => {
   const wherePeriods = (column) => ({
     [Op.or]: Object.values(ranges).map(range => ({ [column]: range.where }))
   });
-  const toAgendaDate = (value) => {
-    if (!value) return '';
-    const date = value instanceof Date ? value : new Date(value);
-    if (Number.isNaN(date.getTime())) return String(value).slice(0, 10);
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Recife', year: 'numeric', month: '2-digit', day: '2-digit'
-    }).formatToParts(date).map(part => [part.type, part.value]));
-    return `${parts.year}-${parts.month}-${parts.day}`;
-  };
+
   const parseItems = (value) => {
     if (Array.isArray(value)) return value;
     if (typeof value === 'string') {
@@ -1721,7 +1709,7 @@ const relatorioComparativoDesempenho = async (req, res) => {
   }
 };
 
-const relatorioResultadoOperacional = async (req, res) => {
+const relatorioResultadoOperacional = async (req, res, view) => {
   const { data_inicio, data_fim, colaborador_id, categoria_servico, categoria_produto } = req.query;
 
   if (!validDrePeriod(data_inicio, data_fim)) {
@@ -1755,9 +1743,7 @@ const relatorioResultadoOperacional = async (req, res) => {
 
     // 2. Fetch rates
     const rates = await getTaxaCartaoModel().findAll();
-    const endExclusive = new Date(`${data_fim}T00:00:00Z`);
-    endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
-    const period = { [Op.gte]: `${data_inicio}T00:00:00`, [Op.lt]: `${endExclusive.toISOString().slice(0, 10)}T00:00:00` };
+    const period = agendaPeriod(data_inicio, data_fim);
 
     // 3. Fetch completed agendamentos in period
     const ags = await getAgendamentoModel().findAll({
@@ -2227,6 +2213,11 @@ const relatorioResultadoOperacional = async (req, res) => {
       margem_operacional: Number(margemOperacional.toFixed(2))
     };
 
+    // A rota define a visão. Nunca aceitar essa escolha dos parâmetros do cliente.
+    if (view === 'resultado_consolidado') return res.json({ consolidado });
+    if (view === 'rentabilidade_servicos') return res.json({ servicos: servicosSummaryList, detalhes_servicos: listServicesFiltered });
+    if (view === 'rentabilidade_produtos') return res.json({ produtos: produtosSummaryList, detalhes_produtos: listProductsFiltered });
+    if (view === 'analitico_vendas') return res.json({ vendas: salesAnalyticList });
     res.json({
       consolidado,
       servicos: servicosSummaryList,
@@ -2357,9 +2348,7 @@ const relatorioMovimentacaoEstoque = async (req, res) => {
     
     const where = {};
     if (data_inicio && data_fim) {
-      where.criado_em = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      where.criado_em = agendaPeriod(data_inicio, data_fim);
     }
 
     if (produto_id) {
@@ -2687,9 +2676,7 @@ const relatorioEstoqueConsumoInsumos = async (req, res) => {
       deletado: 'N'
     };
     if (data_inicio && data_fim) {
-      whereAg.data_hora = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      whereAg.data_hora = agendaPeriod(data_inicio, data_fim);
     }
 
     const agendamentos = await getAgendamentoModel().findAll({
@@ -2778,9 +2765,7 @@ const relatorioEstoqueMaisMovimentados = async (req, res) => {
       where.produto_id = produto_id;
     }
     if (data_inicio && data_fim) {
-      where.criado_em = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      where.criado_em = agendaPeriod(data_inicio, data_fim);
     }
 
     const movimentacoes = await getMovimentacaoEstoqueModel().findAll({ where });
@@ -2852,9 +2837,7 @@ const relatorioEstoqueSemMovimentacao = async (req, res) => {
       whereMov.produto_id = produto_id;
     }
     if (data_inicio && data_fim) {
-      whereMov.criado_em = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      whereMov.criado_em = agendaPeriod(data_inicio, data_fim);
     }
 
     const movimentacoes = await getMovimentacaoEstoqueModel().findAll({
@@ -2935,9 +2918,7 @@ const relatorioEstoqueHistoricoAjustes = async (req, res) => {
       tipo: 'ajuste'
     };
     if (data_inicio && data_fim) {
-      where.criado_em = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      where.criado_em = agendaPeriod(data_inicio, data_fim);
     }
     if (produto_id) {
       where.produto_id = produto_id;
@@ -3059,9 +3040,7 @@ const relatorioEstoquePerdasQuebras = async (req, res) => {
       quantidade: { [Op.lt]: 0 }
     };
     if (data_inicio && data_fim) {
-      where.criado_em = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      where.criado_em = agendaPeriod(data_inicio, data_fim);
     }
     if (produto_id) {
       where.produto_id = produto_id;
@@ -3149,7 +3128,7 @@ const relatorioEstoqueEntradas = async (req, res) => {
     if (data_inicio && data_fim) {
       where[Op.or] = [
         { data_entrada: { [Op.between]: [data_inicio, data_fim] } },
-        { criado_em: { [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`] } }
+        { criado_em: agendaPeriod(data_inicio, data_fim) }
       ];
     }
     if (fornecedor_id && fornecedor_id !== 'todos') {
@@ -3461,7 +3440,7 @@ const relatorioCartoes = async (req, res) => {
     // 1. Fetch payments that are card payments in the period
     const payments = await getPagamentoModel().findAll({
       where: {
-        data_hora: { [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`] },
+        data_hora: agendaPeriod(data_inicio, data_fim),
         deletado: 'N',
         [Op.or]: [
           { cartao_tipo: { [Op.not]: null } },
@@ -3623,9 +3602,7 @@ const relatorioAgendamentosCancelados = async (req, res) => {
     };
 
     if (data_inicio && data_fim) {
-      where.cancelado_em = {
-        [Op.between]: [`${data_inicio}T00:00:00`, `${data_fim}T23:59:59`]
-      };
+      where.cancelado_em = agendaPeriod(data_inicio, data_fim);
     }
 
     if (cliente_id && cliente_id !== 'todos') {
@@ -3643,23 +3620,22 @@ const relatorioAgendamentosCancelados = async (req, res) => {
   }
 };
 
-const relatorioFaturamentoDiario = async (req, res) => {
+const relatorioFaturamentoDiario = async (req, res, mensal = false) => {
   const { data_inicio, data_fim } = req.query;
-  if (!data_inicio || !data_fim || !/^\d{4}-\d{2}-\d{2}$/.test(data_inicio) || !/^\d{4}-\d{2}-\d{2}$/.test(data_fim) || data_inicio > data_fim) {
+  if (!validDrePeriod(data_inicio, data_fim)) {
     return res.status(400).json({ detail: 'Informe um período válido.' });
   }
 
   try {
-    const start = `${data_inicio}T00:00:00`;
-    const end = `${data_fim}T23:59:59.999`;
+    const range = agendaPeriod(data_inicio, data_fim);
     const [agendamentos, vendas] = await Promise.all([
       getAgendamentoModel().findAll({
         attributes: ['data_hora', 'cliente_id', 'valor_pago', 'valor_total'],
-        where: { data_hora: { [Op.between]: [start, end] }, status: 'concluido', deletado: 'N' }
+        where: { data_hora: range, status: 'concluido', deletado: 'N' }
       }),
       getVendaDiretaModel().findAll({
         attributes: ['data_venda', 'valor_pago', 'valor_total'],
-        where: { data_venda: { [Op.between]: [start, end] }, status: { [Op.ne]: 'cancelado' }, deletado: 'N' }
+        where: { data_venda: range, status: { [Op.ne]: 'cancelado' }, deletado: 'N' }
       })
     ]);
 
@@ -3668,15 +3644,15 @@ const relatorioFaturamentoDiario = async (req, res) => {
       if (!byDate.has(date)) byDate.set(date, { data: date, clientes: new Set(), valor_servicos: 0, valor_produtos: 0 });
       return byDate.get(date);
     };
-    const dateInBrazil = (value) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'America/Recife' });
+
 
     agendamentos.forEach((ag) => {
-      const day = ensureDay(dateInBrazil(ag.data_hora));
+      const day = ensureDay(toAgendaDate(ag.data_hora));
       if (ag.cliente_id) day.clientes.add(ag.cliente_id);
       day.valor_servicos += Number(ag.valor_pago || ag.valor_total || 0);
     });
     vendas.forEach((venda) => {
-      const day = ensureDay(dateInBrazil(venda.data_venda));
+      const day = ensureDay(toAgendaDate(venda.data_venda));
       day.valor_produtos += Number(venda.valor_pago || venda.valor_total || 0);
     });
 
@@ -3688,7 +3664,7 @@ const relatorioFaturamentoDiario = async (req, res) => {
       const valor_servicos = Number(day.valor_servicos.toFixed(2));
       const valor_produtos = Number(day.valor_produtos.toFixed(2));
       const total = Number((valor_servicos + valor_produtos).toFixed(2));
-      dias.push({ data: key, frequencia, valor_servicos, valor_produtos, total, media: frequencia ? Number((total / frequencia).toFixed(2)) : 0 });
+      dias.push({ data: key, frequencia, valor_servicos, valor_produtos, total, media: frequencia ? Math.round(Math.round(total * 100) / frequencia) / 100 : 0 });
     }
 
     const totais = dias.reduce((acc, day) => ({
@@ -3697,7 +3673,19 @@ const relatorioFaturamentoDiario = async (req, res) => {
       valor_produtos: Number((acc.valor_produtos + day.valor_produtos).toFixed(2)),
       total: Number((acc.total + day.total).toFixed(2))
     }), { frequencia: 0, valor_servicos: 0, valor_produtos: 0, total: 0 });
-    totais.media = totais.frequencia ? Number((totais.total / totais.frequencia).toFixed(2)) : 0;
+    totais.media = totais.frequencia ? Math.round(Math.round(totais.total * 100) / totais.frequencia) / 100 : 0;
+    if (mensal === true) {
+      const meses = new Map();
+      for (const dia of dias) {
+        const data = dia.data.slice(0, 7) + '-01';
+        const mes = meses.get(data) || { data, frequencia: 0, valor_servicos: 0, valor_produtos: 0 };
+        mes.frequencia += dia.frequencia;
+        mes.valor_servicos = Number((mes.valor_servicos + dia.valor_servicos).toFixed(2));
+        mes.valor_produtos = Number((mes.valor_produtos + dia.valor_produtos).toFixed(2));
+        meses.set(data, mes);
+      }
+      return res.json({ meses: [...meses.values()], totais });
+    }
     return res.json({ dias, totais });
   } catch (error) {
     return res.status(500).json({ detail: error.message });

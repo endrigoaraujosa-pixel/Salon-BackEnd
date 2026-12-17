@@ -15,7 +15,7 @@ import { getVendaDiretaModel } from '../models/VendaDireta.js';
 import { sequelize } from '../config/db.js';
 import { getConfiguracaoSistemaModel } from '../models/ConfiguracaoSistema.js';
 import * as clienteCreditoService from '../services/clienteCreditoService.js';
-import { buildAgendaDayRange, formatAgendaDate, formatAgendaTime, normalizeAgendaDateTime } from '../utils/agendaDateTime.js';
+import { buildAgendaPeriodRange, formatAgendaDate, formatAgendaTime, normalizeAgendaDateTime } from '../utils/agendaDateTime.js';
 
 export const adjustStock = async (ag, type, options = {}) => {
   const transaction = options.transaction;
@@ -415,19 +415,24 @@ const listAgend = async (req, res) => {
       sequelize.cast(sequelize.col('numero'), 'varchar'),
       { [Op.like]: `%${searchVal}%` }
     );
-  } else if (data) {
-    const { start, end } = buildAgendaDayRange(data);
-    where.data_hora = { [Op.between]: [start, end] };
-  } else if (mes) {
-    const [year, month] = mes.split('-').map(Number);
-    const lastDay = new Date(year, month, 0).getDate();
-    const start = normalizeAgendaDateTime(`${mes}-01T00:00:00`);
-    const end = normalizeAgendaDateTime(`${mes}-${String(lastDay).padStart(2, '0')}T23:59:59`);
-    where.data_hora = { [Op.between]: [start, end] };
-  } else if (data_inicio && data_fim) {
-    const start = normalizeAgendaDateTime(`${data_inicio}T00:00:00`);
-    const end = normalizeAgendaDateTime(`${data_fim}T23:59:59`);
-    where.data_hora = { [Op.between]: [start, end] };
+  } else if (data || mes || (data_inicio && data_fim)) {
+    let first = data || data_inicio;
+    let last = data || data_fim;
+    if (!data && mes) {
+      if (typeof mes !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) {
+        return res.status(400).json({ detail: 'Informe um mês válido.' });
+      }
+      const [year, month] = mes.split('-').map(Number);
+      first = mes + '-01';
+      last = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    }
+    const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+    if (!validDate(first) || !validDate(last) || first > last) {
+      return res.status(400).json({ detail: 'Informe um período válido.' });
+    }
+    const { start, endExclusive } = buildAgendaPeriodRange(first, last);
+    where.data_hora = { [Op.gte]: start, [Op.lt]: endExclusive };
   }
 
   try {
