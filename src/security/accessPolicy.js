@@ -1,3 +1,5 @@
+import { expandReportPermissions } from './reportPermissions.js';
+
 export const isActiveUser = user => Boolean(user && user.ativo && user.deletado !== 'S');
 export const isAdminProfile = profile => Boolean(profile && (
   profile.id === 'admin-profile-uuid-00000000000000000' || profile.nome?.trim() === 'Administrador'
@@ -6,8 +8,9 @@ export const isAdminProfile = profile => Boolean(profile && (
 export function canGrantPermissions(actor, permissions = {}) {
   if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) return false;
   if (Object.values(permissions).some(value => typeof value !== 'boolean')) return false;
-  return actor.role === 'admin' || Object.entries(permissions).every(
-    ([key, enabled]) => !enabled || actor.perfil?.permissoes?.[key] === true
+  const available = expandReportPermissions(actor.perfil?.permissoes);
+  return actor.role === 'admin' || Object.entries(expandReportPermissions(permissions)).every(
+    ([key, enabled]) => !enabled || available[key] === true
   );
 }
 
