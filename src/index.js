@@ -8,7 +8,7 @@ import { addPagamentos, createAgend, deleteAgend, deletePagamento as deleteAgend
 import { getDeletados, restoreRecord } from './controllers/auditController.js';
 import { login, logout, me, refreshToken } from './controllers/authController.js';
 import { createCategoria, deleteCategoria, listCategorias, updateCategoria } from './controllers/categoriaController.js';
-import { createCliente, deleteCliente, historicoCliente, listClientes, updateCliente, rankingClientes, getCliente } from './controllers/clienteController.js';
+import { createCliente, deleteCliente, historicoCliente, listClientes, verificarDuplicidade, updateCliente, rankingClientes, getCliente } from './controllers/clienteController.js';
 import { adicionarCreditoManual, removerCreditoManual, estornarMovimentacao, getExtrato, recalcularSaldoCliente } from './controllers/clienteCreditoController.js';
 import { createColab, deleteColab, listColab, updateColab, getComissoesServico, updateComissoesServico } from './controllers/colaboradorController.js';
 import { createIndisponibilidade, listIndisponibilidades, updateIndisponibilidade, deleteIndisponibilidade } from './controllers/colaboradorIndisponibilidadeController.js';
@@ -123,6 +123,7 @@ clienteRoutes.get('/', protect, requirePermission('clientes.visualizar'), listCl
 clienteRoutes.get('/ranking', protect, requirePermission('clientes.visualizar'), rankingClientes);
 clienteRoutes.get('/credito/extrato', protect, requirePermission('clientes.credito.visualizar'), getExtrato);
 clienteRoutes.get('/:cid', protect, requirePermission('clientes.visualizar'), getCliente);
+clienteRoutes.post('/verificar-duplicidade', protect, requirePermission('clientes.visualizar'), verificarDuplicidade);
 clienteRoutes.post('/', protect, requirePermission('clientes.criar'), createCliente);
 clienteRoutes.put('/:cid', protect, requirePermission('clientes.editar'), updateCliente);
 clienteRoutes.delete('/:cid', protect, requirePermission('clientes.excluir'), deleteCliente);

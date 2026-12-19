@@ -1,4 +1,5 @@
-import { Op } from 'sequelize';
+import { avisoEmailCliente, emailClienteValido } from "../utils/emailCliente.js";
+import { Op, col, fn, literal, where } from 'sequelize';
 import { getClienteModel } from '../models/Cliente.js';
 import { getAgendamentoModel } from '../models/Agendamento.js';
 import { getVendaDiretaModel } from '../models/VendaDireta.js';
@@ -8,6 +9,41 @@ import { getClienteCreditoMovimentacaoModel } from '../models/ClienteCreditoMovi
 
 const listClientes = async (req, res) => {
   try {
+    if (req.query.pagina !== undefined) {
+      const Cliente = getClienteModel();
+      const tamanho = 50;
+      const pagina = Number(req.query.pagina);
+      const busca = req.query.busca ?? '';
+      if (!Number.isSafeInteger(pagina) || pagina < 1 || typeof busca !== 'string') {
+        return res.status(400).json({ detail: 'Página ou busca inválida.' });
+      }
+
+      const ativos = { deletado: 'N' };
+      const filtro = { ...ativos };
+      if (busca) {
+        // Mesma normalização da busca local. strpos trata % e _ como texto.
+        const nome = literal("lower(regexp_replace(normalize(nome, NFD), '[\u0300-\u036f]', '', 'g'))");
+        const termo = busca.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        filtro[Op.or] = [
+          where(fn('strpos', nome, termo), { [Op.gt]: 0 }),
+          where(fn('strpos', col('telefone'), busca), { [Op.gt]: 0 })
+        ];
+      }
+      const [total, encontrados] = await Promise.all([
+        Cliente.count({ where: ativos }),
+        busca ? Cliente.count({ where: filtro }) : null
+      ]);
+      const quantidade = encontrados ?? total;
+      const atual = Math.min(pagina, Math.max(1, Math.ceil(quantidade / tamanho)));
+      const clientes = quantidade ? await Cliente.findAll({
+        where: filtro,
+        order: [['nome', 'ASC'], ['id', 'ASC']],
+        limit: tamanho,
+        offset: (atual - 1) * tamanho
+      }) : [];
+      return res.json({ clientes, total, quantidade, pagina: atual });
+    }
+
     const clientes = await getClienteModel().findAll({
       where: { deletado: 'N' },
       order: [['nome', 'ASC']]
@@ -18,9 +54,33 @@ const listClientes = async (req, res) => {
   }
 };
 
+// A confirmação de duplicidade também considera clientes fora da página atual.
+export const verificarDuplicidade = async (req, res) => {
+  try {
+    const { id, nome, telefone } = req.body;
+    const clientes = await getClienteModel().findAll({
+      attributes: ['nome', 'telefone'],
+      where: { deletado: 'N', ...(id ? { id: { [Op.ne]: id } } : {}) },
+      raw: true
+    });
+    const nomeBusca = String(nome || '').trim().toLowerCase();
+    const numero = String(telefone || '').replace(/\D/g, '');
+    res.json({
+      duplicateName: clientes.some(c => c.nome.trim().toLowerCase() === nomeBusca),
+      duplicatePhone: numero ? clientes.find(c => (c.telefone || '').replace(/\D/g, '') === numero) : null
+    });
+  } catch (error) {
+    res.status(500).json({ detail: error.message });
+  }
+};
+
 const createCliente = async (req, res) => {
   try {
-    const { nome, telefone } = req.body;
+    const { nome, telefone, email } = req.body;
+    if (!emailClienteValido(email)) {
+      return res.status(400).json({ detail: avisoEmailCliente });
+    }
+    if (typeof email === 'string') req.body.email = email.trim();
     if (!nome || !nome.trim()) {
       return res.status(400).json({ detail: 'O preenchimento do campo Nome é obrigatório para a conclusão do cadastro.' });
     }
@@ -64,7 +124,11 @@ const updateCliente = async (req, res) => {
     const cliente = await getClienteModel().findByPk(req.params.cid);
     if (!cliente) return res.status(404).json({ detail: 'Cliente não encontrado' });
 
-    const { nome, telefone } = req.body;
+    const { nome, telefone, email } = req.body;
+    if (!emailClienteValido(email)) {
+      return res.status(400).json({ detail: avisoEmailCliente });
+    }
+    if (typeof email === 'string') req.body.email = email.trim();
     if (nome !== undefined && (!nome || !nome.trim())) {
       return res.status(400).json({ detail: 'O preenchimento do campo Nome é obrigatório para a conclusão do cadastro.' });
     }
