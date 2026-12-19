@@ -44,7 +44,13 @@ const listClientes = async (req, res) => {
       return res.json({ clientes, total, quantidade, pagina: atual });
     }
 
+    // Seletores não precisam da ficha completa. A agenda também exibe a foto.
+    const campos = ['id', 'nome', 'telefone'];
+    const resumo = req.query.resumo;
+    if (resumo === 'agenda') campos.push('foto');
+    const parcial = resumo === 'agenda' || resumo === 'contato';
     const clientes = await getClienteModel().findAll({
+      ...(parcial ? { attributes: campos, raw: true } : {}),
       where: { deletado: 'N' },
       order: [['nome', 'ASC']]
     });
@@ -74,100 +80,88 @@ export const verificarDuplicidade = async (req, res) => {
   }
 };
 
-const createCliente = async (req, res) => {
+const camposCadastro = ['nome', 'telefone', 'email', 'data_nascimento', 'endereco', 'observacoes', 'foto'];
+
+// O bloqueio por empresa cobre a consulta de duplicidade e a gravação,
+// inclusive quando o cadastro ainda está vazio e não há linha para bloquear.
+let filaLocal = Promise.resolve();
+function gravarCadastro(Cliente, gravar) {
+  const db = Cliente.sequelize;
+  if (db.getDialect() === 'sqlite') {
+    // O banco em memória usa uma única conexão.
+    const pendente = filaLocal.then(() => db.transaction(gravar));
+    filaLocal = pendente.catch(() => {});
+    return pendente;
+  }
+  return db.transaction(async transaction => {
+    await db.query('SELECT pg_advisory_xact_lock(hashtext(:empresa), 1)', {
+      replacements: { empresa: Cliente.getTableName().schema }, transaction
+    });
+    return gravar(transaction);
+  });
+}
+
+async function salvarCadastro(req, res, id) {
   try {
-    const { nome, telefone, email } = req.body;
-    if (!emailClienteValido(email)) {
+    const dados = Object.fromEntries(camposCadastro
+      .filter(campo => req.body[campo] !== undefined)
+      .map(campo => [campo, req.body[campo]]));
+    if (!emailClienteValido(dados.email)) {
       return res.status(400).json({ detail: avisoEmailCliente });
     }
-    if (typeof email === 'string') req.body.email = email.trim();
-    if (!nome || !nome.trim()) {
+    if (typeof dados.email === 'string') dados.email = dados.email.trim();
+    if ((!id || dados.nome !== undefined) && (typeof dados.nome !== 'string' || !dados.nome.trim())) {
       return res.status(400).json({ detail: 'O preenchimento do campo Nome é obrigatório para a conclusão do cadastro.' });
     }
-
-    const config = await getConfiguracaoSistemaModel().findOne();
-    const permitirDuplicado = config ? config.permitir_cliente_duplicado : false;
-
-    if (!permitirDuplicado) {
-      const clientes = await getClienteModel().findAll({
-        where: { deletado: 'N' }
-      });
-
-      // 1. Verify duplicate name (case-insensitive & trimmed)
-      const cleanName = nome.trim().toLowerCase();
-      const duplicateName = clientes.find(c => (c.nome || "").trim().toLowerCase() === cleanName);
-      if (duplicateName) {
-        return res.status(400).json({ detail: 'Já existe um cliente cadastrado com esse nome.' });
-      }
-
-      // 2. Verify duplicate telephone
-      if (telefone) {
-        const cleanInput = telefone.replace(/\D/g, "");
-        if (cleanInput.length > 0) {
-          const duplicatePhone = clientes.find(c => (c.telefone || "").replace(/\D/g, "") === cleanInput);
-          if (duplicatePhone) {
-            return res.status(400).json({ detail: `Já existe um cliente ativo (${duplicatePhone.nome}) cadastrado com este número de telefone.` });
-          }
-        }
-      }
+    if (dados.telefone != null && typeof dados.telefone !== 'string') {
+      return res.status(400).json({ detail: 'Telefone inválido.' });
     }
 
-    const cliente = await getClienteModel().create(req.body);
-    res.status(201).json(cliente);
+    const Cliente = getClienteModel();
+    const resultado = await gravarCadastro(Cliente, async transaction => {
+      let cliente;
+      if (id) {
+        cliente = await Cliente.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!cliente || cliente.deletado !== 'N') {
+          return { status: 404, detail: 'Cliente não encontrado ou já excluído. Atualize a lista.' };
+        }
+        if (typeof req.body.updatedAt !== 'string' ||
+            Date.parse(req.body.updatedAt) !== cliente.updatedAt.getTime()) {
+          return { status: 409, detail: 'Este cadastro foi atualizado. Reabra a ficha para conferir os dados antes de salvar.' };
+        }
+      }
+
+      const config = await getConfiguracaoSistemaModel().findOne({ transaction });
+      if (!config?.permitir_cliente_duplicado && (dados.nome !== undefined || dados.telefone)) {
+        const clientes = await Cliente.findAll({
+          attributes: ['nome', 'telefone'],
+          where: { deletado: 'N', ...(id ? { id: { [Op.ne]: id } } : {}) },
+          raw: true, transaction
+        });
+        const nome = dados.nome?.trim().toLowerCase();
+        if (nome && clientes.some(c => c.nome.trim().toLowerCase() === nome)) {
+          return { status: 400, detail: 'Já existe um cliente cadastrado com esse nome.' };
+        }
+        const numero = (dados.telefone || '').replace(/\D/g, '');
+        const duplicado = numero && clientes.find(c => (c.telefone || '').replace(/\D/g, '') === numero);
+        if (duplicado) {
+          return { status: 400, detail: `Já existe um cliente ativo (${duplicado.nome}) cadastrado com este número de telefone.` };
+        }
+      }
+
+      const salvo = cliente
+        ? await cliente.update(dados, { transaction })
+        : await Cliente.create(dados, { transaction });
+      return { status: cliente ? 200 : 201, salvo };
+    });
+    res.status(resultado.status).json(resultado.salvo ?? { detail: resultado.detail });
   } catch (error) {
     res.status(500).json({ detail: error.message });
   }
-};
+}
 
-const updateCliente = async (req, res) => {
-  try {
-    const cliente = await getClienteModel().findByPk(req.params.cid);
-    if (!cliente) return res.status(404).json({ detail: 'Cliente não encontrado' });
-
-    const { nome, telefone, email } = req.body;
-    if (!emailClienteValido(email)) {
-      return res.status(400).json({ detail: avisoEmailCliente });
-    }
-    if (typeof email === 'string') req.body.email = email.trim();
-    if (nome !== undefined && (!nome || !nome.trim())) {
-      return res.status(400).json({ detail: 'O preenchimento do campo Nome é obrigatório para a conclusão do cadastro.' });
-    }
-
-    const config = await getConfiguracaoSistemaModel().findOne();
-    const permitirDuplicado = config ? config.permitir_cliente_duplicado : false;
-
-    if (!permitirDuplicado) {
-      const clientes = await getClienteModel().findAll({
-        where: { deletado: 'N', id: { [Op.ne]: req.params.cid } }
-      });
-
-      // 1. Verify duplicate name (case-insensitive & trimmed)
-      if (nome !== undefined) {
-        const cleanName = nome.trim().toLowerCase();
-        const duplicateName = clientes.find(c => (c.nome || "").trim().toLowerCase() === cleanName);
-        if (duplicateName) {
-          return res.status(400).json({ detail: 'Já existe um cliente cadastrado com esse nome.' });
-        }
-      }
-
-      // 2. Verify duplicate telephone
-      if (telefone) {
-        const cleanInput = telefone.replace(/\D/g, "");
-        if (cleanInput.length > 0) {
-          const duplicatePhone = clientes.find(c => (c.telefone || "").replace(/\D/g, "") === cleanInput);
-          if (duplicatePhone) {
-            return res.status(400).json({ detail: `Já existe outro cliente ativo (${duplicatePhone.nome}) cadastrado com este número de telefone.` });
-          }
-        }
-      }
-    }
-
-    await cliente.update(req.body);
-    res.json(cliente);
-  } catch (error) {
-    res.status(500).json({ detail: error.message });
-  }
-};
+const createCliente = (req, res) => salvarCadastro(req, res);
+const updateCliente = (req, res) => salvarCadastro(req, res, req.params.cid);
 
 const deleteCliente = async (req, res) => {
   try {

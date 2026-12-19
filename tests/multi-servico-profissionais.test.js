@@ -21,6 +21,12 @@ const { getClienteModel } = await import('../src/models/Cliente.js');
 const { getColaboradorIndisponibilidadeModel } = await import('../src/models/ColaboradorIndisponibilidade.js');
 const online = await import('../src/controllers/onlineController.js');
 
+const dataFutura = dias => {
+  const data = new Date();
+  data.setUTCDate(data.getUTCDate() + dias);
+  return data.toISOString().slice(0, 10);
+};
+
 const tenant = fn => tenantStorage.run('company_test', fn);
 const response = () => ({
   statusCode: 200, body: null,
@@ -85,7 +91,7 @@ test('lista profissionais que realizam ao menos um dos serviços selecionados', 
 
 test('retorna disponibilidade quando profissionais diferentes cobrem os serviços', async () => {
   const res = await call(online.getDisponibilidadeOnline, {
-    query: { data: '2026-10-20', servicos: [servicoA.id, servicoB.id] }, body: {}
+    query: { data: dataFutura(3), servicos: [servicoA.id, servicoB.id] }, body: {}
   });
   assert.equal(res.statusCode, 200);
   assert.ok(res.body.horarios.includes('10:00'));
@@ -94,7 +100,7 @@ test('retorna disponibilidade quando profissionais diferentes cobrem os serviço
 test('reserva associa cada serviço ao profissional habilitado correspondente', async () => {
   const res = await call(online.reservarHorario, {
     body: {
-      data_hora: '2026-10-21T11:00:00',
+      data_hora: dataFutura(4) + 'T11:00:00',
       servicos: [servicoA.id, servicoB.id],
       profissional_id: null
     }
@@ -114,7 +120,7 @@ test('reserva associa cada serviço ao profissional habilitado correspondente', 
 test('profissional escolhido participa e os demais serviços são redistribuídos', async () => {
   const res = await call(online.reservarHorario, {
     body: {
-      data_hora: '2026-10-22T12:00:00',
+      data_hora: dataFutura(5) + 'T12:00:00',
       servicos: [servicoA.id, servicoB.id],
       profissional_id: profissional1.id
     }
