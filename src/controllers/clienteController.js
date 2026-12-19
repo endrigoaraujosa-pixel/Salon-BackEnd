@@ -7,6 +7,13 @@ import { getPagamentoModel } from '../models/Pagamento.js';
 import { getConfiguracaoSistemaModel } from '../models/ConfiguracaoSistema.js';
 import { getClienteCreditoMovimentacaoModel } from '../models/ClienteCreditoMovimentacao.js';
 
+// Acentos são removidos antes de aplicar a caixa baixa com a mesma
+// collation em todos os bancos. O id desempata nomes iguais entre páginas.
+const ordemClientes = [
+  [literal("lower(regexp_replace(normalize(btrim(nome), NFD) COLLATE \"C\", '[\u0300-\u036f]', '', 'g'))"), 'ASC'],
+  [literal('id COLLATE "C"'), 'ASC']
+];
+
 const listClientes = async (req, res) => {
   try {
     if (req.query.pagina !== undefined) {
@@ -37,7 +44,7 @@ const listClientes = async (req, res) => {
       const atual = Math.min(pagina, Math.max(1, Math.ceil(quantidade / tamanho)));
       const clientes = quantidade ? await Cliente.findAll({
         where: filtro,
-        order: [['nome', 'ASC'], ['id', 'ASC']],
+        order: ordemClientes,
         limit: tamanho,
         offset: (atual - 1) * tamanho
       }) : [];
@@ -52,7 +59,7 @@ const listClientes = async (req, res) => {
     const clientes = await getClienteModel().findAll({
       ...(parcial ? { attributes: campos, raw: true } : {}),
       where: { deletado: 'N' },
-      order: [['nome', 'ASC']]
+      order: ordemClientes
     });
     res.json(clientes);
   } catch (error) {
