@@ -582,6 +582,7 @@ const listMovimentacoes = async (req, res) => {
     }
     const movements = await getMovimentacaoEstoqueModel().findAll({
       where,
+      ...(!produto_id && req.query.limite === '10' ? { limit: 10 } : {}),
       order: [['createdAt', 'DESC']]
     });
 
@@ -595,6 +596,7 @@ const listMovimentacoes = async (req, res) => {
     let vendasMap = new Map();
     if (vendaIds.length > 0) {
       const vendas = await getVendaDiretaModel().findAll({
+        attributes: ['id', 'numero_venda'],
         where: { id: { [Op.in]: vendaIds } }
       });
       vendasMap = new Map(vendas.map(v => [v.id, v]));
@@ -603,6 +605,7 @@ const listMovimentacoes = async (req, res) => {
     let agendamentosMap = new Map();
     if (agendamentoIds.length > 0) {
       const agendamentos = await getAgendamentoModel().findAll({
+        attributes: ['id', 'numero'],
         where: { id: { [Op.in]: agendamentoIds } }
       });
       agendamentosMap = new Map(agendamentos.map(ag => [ag.id, ag]));

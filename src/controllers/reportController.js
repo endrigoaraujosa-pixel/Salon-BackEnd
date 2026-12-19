@@ -119,20 +119,11 @@ const dashboard = async (req, res) => {
   try {
     const { data_inicio, data_fim, colaborador_id } = req.query;
 
-    const colaboradores = await getColaboradorModel().findAll({ where: { deletado: 'N' }, order: [['nome', 'ASC']] });
-
-    let userMappedColabId = null;
-    if (req.user) {
-      if (req.user.colaborador_id) {
-        userMappedColabId = req.user.colaborador_id;
-      } else if (req.user.role === 'funcionario') {
-        const normalizedUserName = normalizeName(req.user.name);
-        const colab = colaboradores.find(c => normalizeName(c.nome) === normalizedUserName);
-        if (colab) {
-          userMappedColabId = colab.id;
-        }
-      }
-    }
+    const colaboradores = await getColaboradorModel().findAll({
+      attributes: ['id', 'nome', 'ativo'],
+      where: { deletado: 'N' },
+      order: [['nome', 'ASC']]
+    });
 
     let colabId = null;
     if (colaborador_id === 'todos') {
@@ -144,7 +135,7 @@ const dashboard = async (req, res) => {
     // Total de clientes sempre reflete o total geral do sistema (independente do filtro de colaborador)
     const totalClientes = await getClienteModel().count({ where: { deletado: 'N' } });
 
-    const totalColaboradores = await getColaboradorModel().count({ where: { ativo: true, deletado: 'N' } });
+    const totalColaboradores = colaboradores.filter(c => c.ativo).length;
     
     const now = new Date();
     const todayStr = now.toISOString().split('T')[0];
@@ -158,24 +149,21 @@ const dashboard = async (req, res) => {
     let dataFimMes = data_fim ? `${data_fim}T23:59:59` : `${mesPrefix}-${String(lastDay).padStart(2, '0')}T23:59:59`;
     
     // For agendamentos_hoje / no período
-    const allAgsPeriod = await getAgendamentoModel().findAll({
-      attributes: ['id', 'itens'],
-      where: {
-        data_hora: { [Op.between]: [data_inicio ? dataInicioMes : todayStart, data_fim ? dataFimMes : todayEnd] },
-        deletado: 'N',
-        status: { [Op.ne]: 'cancelado' }
-      }
-    });
-
+    const periodo = {
+      data_hora: { [Op.between]: [data_inicio ? dataInicioMes : todayStart, data_fim ? dataFimMes : todayEnd] },
+      deletado: 'N',
+      status: { [Op.ne]: 'cancelado' }
+    };
     let agHoje;
     if (colabId) {
-      agHoje = allAgsPeriod.filter(ag => {
+      const agendamentos = await getAgendamentoModel().findAll({ attributes: ['itens'], where: periodo });
+      agHoje = agendamentos.filter(ag => {
         let itens = [];
         try { itens = typeof ag.itens === 'string' ? JSON.parse(ag.itens) : ag.itens; } catch(e) {}
         return Array.isArray(itens) && itens.some(item => item.colaborador_id === colabId || item.auxiliar_id === colabId);
       }).length;
     } else {
-      agHoje = allAgsPeriod.length;
+      agHoje = await getAgendamentoModel().count({ where: periodo });
     }
     const concluidosAgs = await getAgendamentoModel().findAll({
       attributes: ['id', 'itens', 'valor_pago', 'valor_total'],
@@ -193,6 +181,7 @@ const dashboard = async (req, res) => {
       const receitaServicos = concluidosAgs.reduce((acc, a) => acc + (a.valor_pago || a.valor_total || 0), 0);
 
       const vendas = await getVendaDiretaModel().findAll({
+        attributes: ['valor_pago', 'valor_total'],
         where: {
           status: 'pago',
           data_venda: { [Op.between]: [dataInicioMes, dataFimMes] },
@@ -204,6 +193,7 @@ const dashboard = async (req, res) => {
       const inicioMesDate = dataInicioMes.split('T')[0];
       const fimMesDate = dataFimMes.split('T')[0];
       const oReceitas = await getOutrasReceitasModel().findAll({
+        attributes: ['valor'],
         where: {
           deletado: 'N',
           [Op.or]: [

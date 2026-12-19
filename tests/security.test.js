@@ -92,7 +92,7 @@ test('funcionário não promove a si mesmo nem altera administrador; gestão com
   assert.equal(await validateUserGrant(actor, { role: 'admin' }, {}, async () => null), false);
   const adminProfile = { id: 'admin-profile-uuid-00000000000000000', nome: 'Administrador', permissoes: {} };
   assert.equal(await validateUserGrant(actor, { perfil_acesso_id: adminProfile.id }, {}, async () => adminProfile), false);
-  const created = await call(users.createUser, { user: actor, body: { name: 'Comum', email: 'ordinary@example.invalid', senha: '12345678', role: 'funcionario' } });
+  const created = await call(users.createUser, { user: actor, body: { name: 'Comum', sexo: 'feminino', email: 'ordinary@example.invalid', senha: '12345678', role: 'funcionario' } });
   assert.equal(created.statusCode, 201);
   const escalation = await call(users.updateUser, { user: actor, params: { id: created.body.id }, body: { role: 'admin' } });
   assert.equal(escalation.statusCode, 403);

@@ -9,10 +9,11 @@ const listProd = async (req, res) => {
     const where = { deletado: 'N' };
 
     if (search.trim()) {
-      where[Op.or] = [
-        { nome: { [Op.iLike]: `%${search.trim()}%` } },
-        { fornecedor: { [Op.iLike]: `%${search.trim()}%` } }
-      ];
+      // Busca literal, inclusive quando o nome contém % ou _.
+      const termo = sequelize.fn('lower', search.trim());
+      where[Op.or] = ['nome', 'fornecedor'].map(campo =>
+        sequelize.where(sequelize.fn('strpos', sequelize.fn('lower', sequelize.col(campo)), termo), Op.gt, 0)
+      );
     }
 
     if (only_low_stock === 'true') {

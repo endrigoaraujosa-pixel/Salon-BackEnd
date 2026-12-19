@@ -72,7 +72,8 @@ test('presence visibility follows users permission and never exposes credentials
   const all = await status(admin);
   assert.equal(all.headers['Cache-Control'], 'no-store');
   assert.deepEqual(all.body.map(({ id, online }) => ({ id, online })), [{ id: 'a', online: true }, { id: 'b', online: false }]);
-  assert.ok(all.body.every(item => item.last_access_at));
+  assert.equal(all.body.find(item => item.id === 'a').last_access_at, null);
+  assert.ok(all.body.find(item => item.id === 'b').last_access_at);
   assert.deepEqual(Object.keys(all.body[0]).sort(), ['id', 'last_access_at', 'online']);
   assert.deepEqual((await status({ id: 'b', role: 'funcionario' })).body.map(({ id, online }) => ({ id, online })), [{ id: 'b', online: false }]);
   assert.equal((await status({ id: 'b', perfil: { permissoes: { 'usuarios.visualizar': true } } })).body.length, 2);
@@ -126,7 +127,19 @@ test('last access survives logout and session deletion; never accessed users rem
   await getAuthSessionModel().destroy({ where: { user_id: 'a' } });
   const record = (await status(admin)).body.find(u => u.id === 'a');
   assert.equal(record.online, false);
-  assert.equal(new Date(record.last_access_at).getTime(), before.getTime());
+  assert.equal(record.last_access_at, null);
+  assert.equal((await getUserModel().findByPk('a')).last_access_at.getTime(), before.getTime());
+  const employeeUser = await getUserModel().create({
+    id: 'employee', name: 'Teste', email: 'employee@example.invalid',
+    role: 'funcionario', password_hash: 'unused', ativo: true, deletado: 'N'
+  });
+  await createSession(employeeUser);
+  const employee = (await employeeUser.reload()).last_access_at;
+  assert.ok(employee);
+  await getAuthSessionModel().destroy({ where: { user_id: employeeUser.id } });
+  const visible = (await status(admin)).body.find(u => u.id === employeeUser.id);
+  assert.equal(visible.online, false);
+  assert.equal(new Date(visible.last_access_at).getTime(), employee.getTime());
   await getUserModel().create({ id: 'never', email: 'never@example.invalid', password_hash: 'unused', ativo: true, deletado: 'N' });
   assert.equal((await status(admin)).body.find(u => u.id === 'never').last_access_at, null);
 }));
