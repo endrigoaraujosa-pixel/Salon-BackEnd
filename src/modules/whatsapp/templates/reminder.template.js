@@ -19,7 +19,7 @@ Estamos esperando você.`;
 export function formatMessage(template, params) {
   const tpl = template || DEFAULT_TEMPLATE;
   return tpl
-    .replace(/{nome}/g, params.nome || "")
+    .replace(/{nome}/g, () => (params.nome || "").trim())
     .replace(/{data}/g, params.data || "")
     .replace(/{hora}/g, params.hora || "")
     .replace(/{servico}/g, params.servico || "")
