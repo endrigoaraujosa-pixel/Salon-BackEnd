@@ -15,7 +15,7 @@ import { createIndisponibilidade, listIndisponibilidades, updateIndisponibilidad
 import { desfazerPagamento, listComissoes, pagarComissao, verificarPendenciasComissoes } from './controllers/comissaoController.js';
 
 import { getTaxas, saveTaxa, deleteTaxa, getEmpresa, saveEmpresa, getPublicEmpresa, getConfiguracaoSistema, saveConfiguracaoSistema, getB2Config, saveB2Config } from './controllers/configuracaoController.js';
-import { getWhatsappConfig, saveWhatsappConfig, getWhatsappHistory, postResendReminder, postCancelReminder, postUndoCancelReminder, getLocalStatus, postLocalDisconnect, startLocalIntegration, getExternalStatus, getExternalQrCode, postCheckWhatsappNumber, listCampanhas, getCampanha, createCampanha, cancelarCampanha } from './modules/whatsapp/whatsapp.controller.js';
+import { getWhatsappConfig, saveWhatsappConfig, getWhatsappHistory, postResendReminder, postCancelReminder, postUndoCancelReminder, getLocalStatus, postLocalDisconnect, startLocalIntegration, getExternalStatus, getExternalQrCode, postCheckWhatsappNumber, listCampanhas, listDestinatariosPeriodo, getCampanha, createCampanha, cancelarCampanha } from './modules/whatsapp/whatsapp.controller.js';
 import { initLocalClient } from './modules/whatsapp/local-client.js';
 import { createDespesa, deleteDespesa, listDespesas, updateDespesa } from './controllers/despesaController.js';
 import { createReceita, deleteReceita, listReceitas, updateReceita } from './controllers/outrasReceitasController.js';
@@ -338,6 +338,7 @@ app.get('/api/configuracoes/empresa/public', getPublicEmpresa);
 // Campanhas de Mensagem em Massa
 const campanhaRoutes = express.Router();
 campanhaRoutes.get('/', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), listCampanhas);
+campanhaRoutes.get('/destinatarios-periodo', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), listDestinatariosPeriodo);
 campanhaRoutes.get('/:id', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), getCampanha);
 campanhaRoutes.post('/', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), createCampanha);
 campanhaRoutes.post('/:id/cancelar', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), cancelarCampanha);

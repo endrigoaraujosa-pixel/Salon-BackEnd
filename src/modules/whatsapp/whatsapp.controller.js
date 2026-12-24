@@ -199,6 +199,14 @@ export const listCampanhas = async (req, res) => {
   }
 };
 
+export const listDestinatariosPeriodo = async (req, res) => {
+  try {
+    res.json(await campanhaService.listDestinatariosPeriodo(req.query));
+  } catch (error) {
+    res.status(400).json({ detail: error.message });
+  }
+};
+
 export const getCampanha = async (req, res) => {
   try {
     const { id } = req.params;

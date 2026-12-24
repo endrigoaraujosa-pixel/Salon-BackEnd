@@ -1,10 +1,11 @@
 import { getWhatsappCampanhaModel } from '../../models/WhatsappCampanha.js';
 import { getWhatsappCampanhaEnvioModel } from '../../models/WhatsappCampanhaEnvio.js';
 import { getClienteModel } from '../../models/Cliente.js';
+import { getAgendamentoModel } from '../../models/Agendamento.js';
 import { getConfig } from './whatsapp.service.js';
 import whatsappProvider from './provider/whatsapp.provider.js';
-import { Op } from 'sequelize';
-import { normalizeAgendaDateTime } from '../../utils/agendaDateTime.js';
+import { Op, col, fn, where } from 'sequelize';
+import { buildAgendaPeriodRange, normalizeAgendaDateTime } from '../../utils/agendaDateTime.js';
 import { sequelize } from '../../config/db.js';
 import { tenantStorage } from '../../config/tenantContext.js';
 
@@ -50,37 +51,73 @@ export async function getCampanha(id) {
   return { campanha, envios };
 }
 
-/**
- * Cria uma nova campanha de mensagem em massa.
- * Se agendado_para for nulo ou passado, dispara imediatamente em background.
- */
-export async function createCampanha(data, usuarioNome) {
-  const { titulo, mensagem, agendado_para, midia_base64, midia_nome, midia_tipo, cliente_ids } = data;
-
-  if (!mensagem || !mensagem.trim()) {
-    throw new Error('A mensagem não pode estar vazia.');
-  }
-
+async function buscarDestinatarios(clienteIds, periodo) {
   const whereClause = {
     deletado: 'N',
     telefone: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] }
   };
 
-  if (Array.isArray(cliente_ids)) {
-    if (cliente_ids.length === 0) {
+  if (Array.isArray(clienteIds)) {
+    if (clienteIds.length === 0) {
       throw new Error('Nenhum cliente selecionado para envio.');
     }
-    whereClause.id = { [Op.in]: cliente_ids };
+    whereClause.id = { [Op.in]: clienteIds };
   }
 
-  // Busca todos os clientes com telefone válido
-  const clientes = await getClienteModel().findAll({
-    where: whereClause,
-    attributes: ['id', 'nome', 'telefone']
-  });
+  if (periodo !== undefined) {
+    const { data_inicial, data_final } = periodo || {};
+    const dataValida = data => {
+      if (typeof data !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return false;
+      const dia = new Date(data + 'T00:00:00Z');
+      return Number.isFinite(dia.getTime()) && dia.toISOString().slice(0, 10) === data;
+    };
+    if (!dataValida(data_inicial) || !dataValida(data_final) || data_inicial > data_final) {
+      throw new Error('Informe um período de atendimento válido.');
+    }
+    const { start, endExclusive } = buildAgendaPeriodRange(data_inicial, data_final);
+    const atendimentos = await getAgendamentoModel().findAll({
+      attributes: ['cliente_id'],
+      where: {
+        deletado: 'N',
+        status: 'concluido',
+        data_hora: { [Op.gte]: start, [Op.lt]: endExclusive },
+        ...(whereClause.id && { cliente_id: whereClause.id })
+      },
+      group: ['cliente_id'],
+      raw: true
+    });
+    if (!atendimentos.length) return [];
+    whereClause.id = { [Op.in]: atendimentos.map(a => a.cliente_id) };
+    whereClause[Op.and] = where(fn('trim', col('telefone')), { [Op.ne]: '' });
+  }
 
+  return getClienteModel().findAll({
+    where: whereClause,
+    attributes: ['id', 'nome', 'telefone'],
+    ...(periodo !== undefined && { order: [['nome', 'ASC'], ['id', 'ASC']] })
+  });
+}
+
+export function listDestinatariosPeriodo(periodo) {
+  return buscarDestinatarios(undefined, periodo);
+}
+
+/**
+ * Cria uma nova campanha de mensagem em massa.
+ * Se agendado_para for nulo ou passado, dispara imediatamente em background.
+ */
+export async function createCampanha(data, usuarioNome) {
+  const { titulo, mensagem, agendado_para, midia_base64, midia_nome, midia_tipo, cliente_ids, periodo_atendimento } = data;
+
+  if (!mensagem || !mensagem.trim()) {
+    throw new Error('A mensagem não pode estar vazia.');
+  }
+
+  const clientes = await buscarDestinatarios(cliente_ids, periodo_atendimento);
   if (clientes.length === 0) {
-    throw new Error('Nenhum cliente com telefone cadastrado encontrado.');
+    throw new Error(periodo_atendimento
+      ? 'Nenhuma cliente elegível no período informado.'
+      : 'Nenhum cliente com telefone cadastrado encontrado.');
   }
 
   const agora = new Date();
