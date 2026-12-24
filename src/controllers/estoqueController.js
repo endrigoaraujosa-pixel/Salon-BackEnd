@@ -50,6 +50,77 @@ const getEntradaDetail = async (req, res) => {
 };
 
 // Register a new stock entry
+function notaDuplicada({ numero_nota, serie_nota }) {
+  return {
+    code: 'NOTA_DUPLICADA',
+    detail: `Duplicidade detectada. A nota fiscal nº ${numero_nota.trim()}, série ${serie_nota.trim()}, já foi cadastrada para este fornecedor.`
+  };
+}
+
+function notaQuery(fornecedor_id, fornecedor_nome, numero_nota, serie_nota) {
+  // Include legacy entries that recorded only the supplier name.
+  return {
+    numero_nota: numero_nota.trim(),
+    serie_nota: serie_nota.trim(),
+    [Op.or]: [
+      { fornecedor_id },
+      {
+        fornecedor_id: null,
+        [Op.and]: sequelize.where(
+          sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('fornecedor_nome'))),
+          sequelize.fn('LOWER', fornecedor_nome)
+        )
+      }
+    ]
+  };
+}
+
+export async function verificarNota(req, res) {
+  const { fornecedor_id, numero_nota, serie_nota } = req.body;
+  if (![fornecedor_id, numero_nota, serie_nota].every(v => typeof v === 'string' && v.trim())) {
+    return res.status(400).json({ detail: 'Informe fornecedor, número e série.' });
+  }
+  try {
+    const fornecedor = await getFornecedorModel().findOne({
+      where: { id: fornecedor_id, deletado: 'N' }
+    });
+    if (!fornecedor) return res.status(400).json({ detail: 'Fornecedor inválido.' });
+    const nota = await getEntradaEstoqueModel().findOne({
+      attributes: ['id'],
+      where: notaQuery(fornecedor_id, fornecedor.nome_razosocial.trim(), numero_nota, serie_nota)
+    });
+    res.json({ duplicada: Boolean(nota) });
+  } catch {
+    res.status(500).json({ detail: 'Não foi possível verificar a nota.' });
+  }
+}
+
+export async function produtosEntrada(req, res) {
+  try {
+    const produtos = await getProdutoModel().findAll({
+      attributes: ['id', 'nome', 'quantidade_estoque', 'quantidade_por_unidade', 'unidade_medida', 'unidade_medida_insumo'],
+      where: { deletado: 'N' },
+      order: [['nome', 'ASC']]
+    });
+    res.json(produtos);
+  } catch {
+    res.status(500).json({ detail: 'Não foi possível consultar os produtos.' });
+  }
+}
+
+export async function ultimoCustoEntrada(req, res) {
+  try {
+    const item = await getEntradaEstoqueItemModel().findOne({
+      attributes: ['valor_custo'],
+      where: { produto_id: req.params.id },
+      order: [['createdAt', 'DESC'], ['id', 'DESC']]
+    });
+    res.json({ custo: item?.valor_custo ?? null });
+  } catch {
+    res.status(500).json({ detail: 'Não foi possível consultar o último custo.' });
+  }
+}
+
 const registrarEntrada = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
@@ -62,7 +133,6 @@ const registrarEntrada = async (req, res) => {
       itens,
       natureza_operacao = 'compra_prazo',
       gerar_financeiro = true,
-      condicao_pagamento = 'avista',
       qtd_parcelas = 1,
       vencimento_primeira_parcela,
       categoria_despesa = 'Suprimentos'
@@ -73,18 +143,19 @@ const registrarEntrada = async (req, res) => {
       return res.status(400).json({ detail: 'Os campos Fornecedor, Data da Entrada e Itens são obrigatórios.' });
     }
 
-    if (!numero_nota || !numero_nota.trim()) {
+    if (typeof numero_nota !== 'string' || !numero_nota.trim() || numero_nota.trim().length > 100) {
       await transaction.rollback();
       return res.status(400).json({ detail: 'O campo Número da Nota (NF) é obrigatório.' });
     }
 
-    if (!serie_nota || !serie_nota.trim()) {
+    if (typeof serie_nota !== 'string' || !serie_nota.trim() || serie_nota.trim().length > 50) {
       await transaction.rollback();
       return res.status(400).json({ detail: 'O campo Série da Nota Fiscal é obrigatório.' });
     }
 
     const fornecedor = await getFornecedorModel().findOne({
       where: { id: fornecedor_id, deletado: 'N' },
+      lock: transaction.LOCK.UPDATE,
       transaction
     });
     const fornecedor_nome = fornecedor?.nome_razosocial.trim();
@@ -93,34 +164,44 @@ const registrarEntrada = async (req, res) => {
       return res.status(400).json({ detail: 'Selecione um fornecedor cadastrado e ativo.' });
     }
 
-    // Include legacy entries that recorded only the supplier name.
-    const duplicateQuery = {
-      numero_nota: numero_nota.trim(),
-      serie_nota: serie_nota.trim(),
-      [Op.or]: [
-        { fornecedor_id },
-        {
-          fornecedor_id: null,
-          [Op.and]: sequelize.where(
-            sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('fornecedor_nome'))),
-            sequelize.fn('LOWER', fornecedor_nome)
-          )
-        }
-      ]
-    };
-
     const existingDuplicate = await getEntradaEstoqueModel().findOne({
-      where: duplicateQuery,
+      where: notaQuery(fornecedor_id, fornecedor_nome, numero_nota, serie_nota),
       transaction
     });
     if (existingDuplicate) {
       await transaction.rollback();
-      return res.status(400).json({ 
-        detail: `Duplicidade detectada! Já existe uma entrada para este Fornecedor com a mesma Nota Fiscal (${numero_nota.trim()}) e Série (${serie_nota.trim()}).` 
-      });
+      return res.status(400).json(notaDuplicada(req.body));
     }
 
-    let valorTotal = 0;
+    const aPrazo = natureza_operacao === 'compra_prazo';
+    if (typeof gerar_financeiro !== 'boolean') {
+      await transaction.rollback();
+      return res.status(400).json({ detail: 'Informe se a entrada deve gerar lançamento financeiro.' });
+    }
+    const financeiro = (aPrazo || natureza_operacao === 'compra_vista') && gerar_financeiro === true;
+    const numParcelas = aPrazo && financeiro ? Number(qtd_parcelas) : 1;
+    const dataValida = valor => typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(valor)
+      && Number.isFinite(Date.parse(valor)) && new Date(valor).toISOString().slice(0, 10) === valor;
+    if (!dataValida(data_entrada) || (aPrazo && financeiro && vencimento_primeira_parcela && !dataValida(vencimento_primeira_parcela))) {
+      await transaction.rollback();
+      return res.status(400).json({ detail: 'Data de entrada ou vencimento inválido.' });
+    }
+    if (!Number.isSafeInteger(numParcelas) || numParcelas < 1 || numParcelas > 12) {
+      await transaction.rollback();
+      return res.status(400).json({ detail: 'Informe de 1 a 12 parcelas.' });
+    }
+    if (itens.some(item => typeof item?.produto_id !== 'string' || !item.produto_id)) {
+      await transaction.rollback();
+      return res.status(400).json({ detail: 'Informe o produto de cada item.' });
+    }
+
+    // Todas as notas bloqueiam produtos na mesma ordem, mesmo com linhas em ordem inversa.
+    const produtos = await getProdutoModel().findAll({
+      where: { id: { [Op.in]: [...new Set(itens.map(i => i.produto_id))] } },
+      order: [['id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE
+    });
+    const porId = new Map(produtos.map(p => [p.id, p]));
+    let totalCentavos = 0;
     const processedItens = [];
 
     // Create the stock entry record
@@ -133,9 +214,9 @@ const registrarEntrada = async (req, res) => {
       observacoes: observacoes || '',
       valor_total: 0, // Will update below
       natureza_operacao,
-      gerar_financeiro: !!gerar_financeiro,
-      condicao_pagamento: condicao_pagamento || 'avista',
-      qtd_parcelas: parseInt(qtd_parcelas) || 1,
+      gerar_financeiro: financeiro,
+      condicao_pagamento: aPrazo ? 'aprazo' : 'avista',
+      qtd_parcelas: numParcelas,
       usuario_id: req.user ? req.user.id : null,
       usuario_nome: req.user ? req.user.name : null
     }, { transaction });
@@ -150,10 +231,19 @@ const registrarEntrada = async (req, res) => {
 
       const qte = Number(Number(quantidade).toFixed(3));
       const custo = Number(Number(valor_custo).toFixed(2));
-      const subtotal = Number((qte * custo).toFixed(2));
-      valorTotal += subtotal;
+      // Multiplicar milésimos por centavos antes de arredondar evita perder meio centavo.
+      const produtoEscalado = Math.round(qte * 1000) * Math.round(custo * 100);
+      const centavos = Math.round(produtoEscalado / 1000);
+      const subtotal = centavos / 100;
+      if (![quantidade, valor_custo].every(v => ['number', 'string'].includes(typeof v) && String(v).trim())
+          || qte !== Number(quantidade) || custo !== Number(valor_custo) || qte <= 0 || custo < 0
+          || !Number.isSafeInteger(produtoEscalado) || !Number.isSafeInteger(totalCentavos + centavos)) {
+        await transaction.rollback();
+        return res.status(400).json({ detail: 'Quantidade ou custo inválido.' });
+      }
+      totalCentavos += centavos;
 
-      const product = await getProdutoModel().findByPk(produto_id, { transaction });
+      const product = porId.get(produto_id);
       if (!product || product.deletado === 'S') {
         await transaction.rollback();
         return res.status(404).json({ detail: `Produto ID ${produto_id} não encontrado ou inativo.` });
@@ -162,6 +252,10 @@ const registrarEntrada = async (req, res) => {
       const qtyPerUnit = Number(product.quantidade_por_unidade || 0);
       const qteReal = qtyPerUnit > 0 ? Number((qte * qtyPerUnit).toFixed(3)) : qte;
 
+      if (qteReal <= 0 || !Number.isFinite(qteReal)) {
+        await transaction.rollback();
+        return res.status(400).json({ detail: 'A quantidade convertida deve movimentar o estoque. Confira a quantidade por unidade.' });
+      }
       const qtdAnterior = product.quantidade_estoque || 0;
       const qtdAtual = Number((qtdAnterior + qteReal).toFixed(3));
 
@@ -201,12 +295,15 @@ const registrarEntrada = async (req, res) => {
       }, { transaction });
     }
 
-    // Update total entry value
+    const valorTotal = totalCentavos / 100;
     await entrada.update({ valor_total: valorTotal }, { transaction });
 
     // Financial entry logic conditioned by Natureza da Operação
-    const isNonFinancialOp = ['bonificacao', 'garantia', 'troca', 'transferencia'].includes(natureza_operacao);
-    const shouldCreateExpenses = !!gerar_financeiro && !isNonFinancialOp && valorTotal > 0;
+    const shouldCreateExpenses = financeiro && valorTotal > 0;
+    if (shouldCreateExpenses && numParcelas > totalCentavos) {
+      await transaction.rollback();
+      return res.status(400).json({ detail: 'Reduza o número de parcelas para que cada uma tenha pelo menos um centavo.' });
+    }
     const createdDespesas = [];
 
     if (shouldCreateExpenses) {
@@ -234,22 +331,22 @@ const registrarEntrada = async (req, res) => {
         }, { transaction });
         createdDespesas.push(despesa);
       } else if (natureza_operacao === 'compra_prazo') {
-        const numParcelas = Math.max(1, parseInt(qtd_parcelas) || 1);
-        const valorBase = Math.floor((valorTotal / numParcelas) * 100) / 100;
-        const diff = Number((valorTotal - (valorBase * numParcelas)).toFixed(2));
+        const baseCentavos = Math.floor(totalCentavos / numParcelas);
+        const resto = totalCentavos % numParcelas;
 
         const baseVencimentoStr = vencimento_primeira_parcela && vencimento_primeira_parcela.trim() 
           ? vencimento_primeira_parcela.trim() 
           : data_entrada;
 
         for (let i = 0; i < numParcelas; i++) {
-          const valParcela = i === 0 ? Number((valorBase + diff).toFixed(2)) : valorBase;
+          const valParcela = (baseCentavos + (i === 0 ? resto : 0)) / 100;
 
           let dueDateStr = baseVencimentoStr;
           if (i > 0) {
             const [y, m, d] = baseVencimentoStr.split('-').map(Number);
             if (y && m && d) {
-              const dt = new Date(Date.UTC(y, m - 1 + i, d));
+              const ultimoDia = new Date(Date.UTC(y, m + i, 0)).getUTCDate();
+              const dt = new Date(Date.UTC(y, m - 1 + i, Math.min(d, ultimoDia)));
               dueDateStr = dt.toISOString().split('T')[0];
             }
           }
@@ -291,10 +388,9 @@ const registrarEntrada = async (req, res) => {
     });
   } catch (error) {
     await transaction.rollback();
-    if (error.name === 'SequelizeUniqueConstraintError' || error.message?.includes('UNIQUE constraint failed')) {
-      return res.status(400).json({ 
-        detail: `Duplicidade detectada! Já existe uma entrada registrada para este Fornecedor com a mesma Nota Fiscal e Série.` 
-      });
+    if (error.parent?.constraint === 'unique_supplier_invoice_series' ||
+        error.message?.includes('UNIQUE constraint failed: entradas_estoque.fornecedor_id, entradas_estoque.numero_nota, entradas_estoque.serie_nota')) {
+      return res.status(400).json(notaDuplicada(req.body));
     }
     res.status(500).json({ detail: error.message });
   }

@@ -3114,8 +3114,22 @@ const relatorioEstoquePerdasQuebras = async (req, res) => {
   }
 };
 
+// Os filtros não dependem de acesso aos cadastros completos.
+export async function filtrosEntradas(req, res) {
+  try {
+    const opcoes = { attributes: ['id', 'nome'], where: { deletado: 'N' }, order: [['nome', 'ASC']], raw: true };
+    const [produtos, categorias] = await Promise.all([
+      getProdutoModel().findAll({ ...opcoes }),
+      getCategoriaModel().findAll({ ...opcoes })
+    ]);
+    res.json({ produtos, categorias });
+  } catch {
+    res.status(500).json({ detail: 'Não foi possível carregar os filtros das entradas.' });
+  }
+}
+
 const relatorioEstoqueEntradas = async (req, res) => {
-  const { data_inicio, data_fim, fornecedor_id, produto_id, categorias } = req.query;
+  const { data_inicio, data_fim, fornecedor_id, produto_id, categorias, numero_nota } = req.query;
   try {
     const { getEntradaEstoqueModel } = await import('../models/EntradaEstoque.js');
     const { getEntradaEstoqueItemModel } = await import('../models/EntradaEstoqueItem.js');
@@ -3123,10 +3137,14 @@ const relatorioEstoqueEntradas = async (req, res) => {
     const { getCategoriaModel } = await import('../models/Categoria.js');
 
     const where = {};
+    if (numero_nota != null && typeof numero_nota !== 'string') {
+      return res.status(400).json({ detail: 'Informe um único número de nota fiscal.' });
+    }
+    if (numero_nota?.trim()) where.numero_nota = numero_nota.trim();
     if (data_inicio && data_fim) {
       where[Op.or] = [
         { data_entrada: { [Op.between]: [data_inicio, data_fim] } },
-        { criado_em: agendaPeriod(data_inicio, data_fim) }
+        { data_entrada: '', criado_em: agendaPeriod(data_inicio, data_fim) }
       ];
     }
     if (fornecedor_id && fornecedor_id !== 'todos') {
@@ -3135,8 +3153,18 @@ const relatorioEstoqueEntradas = async (req, res) => {
 
     const entradas = await getEntradaEstoqueModel().findAll({
       where,
-      order: [['data_entrada', 'DESC'], ['criado_em', 'DESC']]
+      raw: true, order: [['data_entrada', 'DESC'], ['criado_em', 'DESC'], ['id', 'ASC']]
     });
+
+    // O nome histórico pode coincidir entre fornecedores diferentes.
+    const { getFornecedorModel } = await import('../models/Fornecedor.js');
+    const ids = [...new Set(entradas.map(e => e.fornecedor_id).filter(Boolean))];
+    const fornecedores = ids.length ? await getFornecedorModel().findAll({
+      attributes: ['id', 'cpf_cnpj'],
+      where: { id: { [Op.in]: ids } },
+      raw: true
+    }) : [];
+    const documentos = new Map(fornecedores.map(f => [f.id, f.cpf_cnpj?.trim() || null]));
 
     const entradaIds = entradas.map(e => e.id);
     let itensWhere = {};
@@ -3148,7 +3176,7 @@ const relatorioEstoqueEntradas = async (req, res) => {
     }
 
     const itensList = entradaIds.length > 0 
-      ? await getEntradaEstoqueItemModel().findAll({ where: itensWhere })
+      ? await getEntradaEstoqueItemModel().findAll({ where: itensWhere, raw: true, order: [['createdAt', 'ASC'], ['id', 'ASC']] })
       : [];
 
     const itensMap = new Map();
@@ -3159,9 +3187,11 @@ const relatorioEstoqueEntradas = async (req, res) => {
       itensMap.get(item.entrada_estoque_id).push(item);
     }
 
-    const movList = entradaIds.length > 0
+    const semResponsavel = entradas.filter(e => !e.usuario_nome).map(e => e.id);
+    const movList = semResponsavel.length > 0
       ? await getMovimentacaoEstoqueModel().findAll({
-          where: { referencia_id: { [Op.in]: entradaIds }, tipo: 'entrada' }
+          attributes: ['referencia_id', 'usuario_nome'], raw: true,
+          where: { referencia_id: { [Op.in]: semResponsavel }, tipo: 'entrada' }
         })
       : [];
     const movUserMap = new Map();
@@ -3176,10 +3206,17 @@ const relatorioEstoqueEntradas = async (req, res) => {
       categoriasIds = (typeof categorias === 'string' ? categorias.split(',') : categorias).filter(Boolean);
     }
 
-    const produtos = await getProdutoModel().findAll();
+    const produtosIds = [...new Set(itensList.map(item => item.produto_id))];
+    const produtos = produtosIds.length ? await getProdutoModel().findAll({
+      attributes: ['id', 'nome', 'unidade_medida', 'categoria', 'categoria_id'],
+      where: { id: { [Op.in]: produtosIds } }, raw: true
+    }) : [];
     const produtosMap = new Map(produtos.map(p => [p.id, p]));
 
-    const categoriesList = await getCategoriaModel().findAll({ where: { deletado: 'N' } });
+    const idsCategorias = [...new Set(produtos.map(p => p.categoria_id).filter(Boolean))];
+    const categoriesList = idsCategorias.length ? await getCategoriaModel().findAll({
+      attributes: ['id', 'nome'], where: { id: { [Op.in]: idsCategorias }, deletado: 'N' }, raw: true
+    }) : [];
     const categoriesMap = new Map(categoriesList.map(c => [c.id, c.nome]));
 
     let totalEntradasCount = 0;
@@ -3206,10 +3243,10 @@ const relatorioEstoqueEntradas = async (req, res) => {
       const formattedItens = entryItens.map(item => {
         const prod = produtosMap.get(item.produto_id);
         const qte = item.quantidade || 0;
-        const sub = item.subtotal || (qte * (item.valor_custo || 0));
+        const sub = item.subtotal ?? (qte * (item.valor_custo || 0));
         
         totalItensCount += 1;
-        totalQuantidadeSum += qte;
+        totalQuantidadeSum = Number((totalQuantidadeSum + qte).toFixed(3));
 
         return {
           id: item.id,
@@ -3223,12 +3260,13 @@ const relatorioEstoqueEntradas = async (req, res) => {
         };
       });
 
+      const somaItens = formattedItens.reduce((acc, i) => acc + Math.round(i.subtotal * 100), 0) / 100;
       const entryTotalValue = (produto_id && produto_id !== 'todos') || categoriasIds.length > 0
-        ? formattedItens.reduce((acc, i) => acc + i.subtotal, 0)
-        : (entrada.valor_total || formattedItens.reduce((acc, i) => acc + i.subtotal, 0));
+        ? somaItens
+        : (entrada.valor_total || somaItens);
 
       totalEntradasCount += 1;
-      totalValorSum += entryTotalValue;
+      totalValorSum = Number((totalValorSum + entryTotalValue).toFixed(2));
 
       const userName = entrada.usuario_nome 
         || movUserMap.get(entrada.id) 
@@ -3240,6 +3278,7 @@ const relatorioEstoqueEntradas = async (req, res) => {
         criado_em: entrada.criado_em,
         fornecedor_id: entrada.fornecedor_id,
         fornecedor_nome: entrada.fornecedor_nome,
+        fornecedor_cpf_cnpj: documentos.get(entrada.fornecedor_id) ?? null,
         numero_nota: entrada.numero_nota,
         serie_nota: entrada.serie_nota,
         observacoes: entrada.observacoes,
@@ -3284,7 +3323,7 @@ const relatorioVariacaoPreco = async (req, res) => {
     const itensList = entradaIds.length > 0 
       ? await getEntradaEstoqueItemModel().findAll({
           where: { entrada_estoque_id: { [Op.in]: entradaIds } },
-          order: [['createdAt', 'ASC']]
+          order: [['createdAt', 'ASC'], ['id', 'ASC']]
         })
       : [];
 

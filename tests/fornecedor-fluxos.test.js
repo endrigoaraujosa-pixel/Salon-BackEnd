@@ -8,10 +8,11 @@ mock.module('../src/config/db.js', { namedExports: { sequelize: db } });
 const { createFornecedor, listFornecedorOptions, updateFornecedor, deleteFornecedor } = await import('../src/controllers/fornecedorController.js');
 const { createProd, updateProd } = await import('../src/controllers/produtoController.js');
 const { createDespesa, updateDespesa } = await import('../src/controllers/despesaController.js');
-const { registrarEntrada } = await import('../src/controllers/estoqueController.js');
+const { registrarEntrada, verificarNota } = await import('../src/controllers/estoqueController.js');
 
+const { relatorioEstoqueEntradas } = await import('../src/controllers/reportController.js');
 const models = {};
-for (const name of ['Fornecedor', 'Produto', 'Despesa', 'EntradaEstoque', 'EntradaEstoqueItem', 'MovimentacaoEstoque']) {
+for (const name of ['Fornecedor', 'Produto', 'Despesa', 'EntradaEstoque', 'EntradaEstoqueItem', 'MovimentacaoEstoque', 'Categoria']) {
   models[name] = (await import(`../src/models/${name}.js`))[`get${name}Model`];
 }
 
@@ -23,7 +24,7 @@ async function call(handler, body = {}, id) {
     status(code) { this.statusCode = code; return this; },
     json(payload) { this.payload = payload; return this; }
   };
-  await handler({ body, params: { id, pid: id } }, res);
+  await handler({ body, query: {}, params: { id, pid: id } }, res);
   return res;
 }
 
@@ -152,5 +153,52 @@ test('produto mantém o fornecedor selecionado quando dois cadastros têm o mesm
     assert.equal((await call(updateProd, { fornecedor_id: first.id }, stored.id)).statusCode, 200);
     assert.equal((await stored.reload()).fornecedor_id, first.id);
     assert.equal((await call(updateProd, { fornecedor_id: 'inexistente' }, stored.id)).statusCode, 400);
+  });
+});
+
+test('nota fiscal só se repete com mesmo fornecedor, número e série', async () => {
+  await tenantStorage.run('nota_fiscal_test', async () => {
+    for (const getModel of Object.values(models)) await getModel().sync();
+    const a = await models.Fornecedor().create({ nome_razosocial: 'Distribuidora', cpf_cnpj: '111' });
+    const b = await models.Fornecedor().create({ nome_razosocial: 'Distribuidora', cpf_cnpj: '222' });
+    const produto = await models.Produto().create({ nome: 'Produto' });
+    const nota = {
+      fornecedor_id: a.id, numero_nota: '123', serie_nota: '1', data_entrada: '2026-12-24',
+      natureza_operacao: 'compra_vista',
+      itens: [{ produto_id: produto.id, quantidade: 1, valor_custo: 10 }]
+    };
+    for (const dados of [nota, { ...nota, fornecedor_id: b.id }, { ...nota, serie_nota: '2' }, { ...nota, numero_nota: '124' }]) {
+      assert.equal((await call(verificarNota, dados)).payload.duplicada, false);
+      assert.equal((await call(registrarEntrada, dados)).statusCode, 201);
+      assert.equal((await call(verificarNota, dados)).payload.duplicada, true);
+      const repetida = await call(registrarEntrada, { ...dados, data_entrada: '2026-12-25', numero_nota: ' ' + dados.numero_nota });
+      assert.equal(repetida.statusCode, 400);
+      assert.equal(repetida.payload.code, 'NOTA_DUPLICADA');
+      assert.match(repetida.payload.detail, /já foi cadastrada para este fornecedor/);
+    }
+    assert.equal(await models.EntradaEstoque().count(), 4);
+    assert.equal(await models.MovimentacaoEstoque().count(), 4);
+    assert.equal(await models.Despesa().count(), 4);
+    assert.equal((await produto.reload()).quantidade_estoque, 4);
+  });
+});
+
+test('entradas exibem o documento do fornecedor vinculado sem inferir pelo nome', async () => {
+  await tenantStorage.run('documento_entrada_test', async () => {
+    for (const getModel of Object.values(models)) await getModel().sync();
+    const nome = 'Mesmo nome';
+    for (const [numero, documento] of [['1', '01234567890'], ['2', '12.345.678/0001-90'], ['3', ''], ['4', null]]) {
+      const fornecedor = documento === null ? null : await models.Fornecedor().create({
+        nome_razosocial: nome, cpf_cnpj: documento
+      });
+      await models.EntradaEstoque().create({
+        fornecedor_id: fornecedor?.id, fornecedor_nome: nome, numero_nota: numero, serie_nota: '1', data_entrada: '2026-12-24'
+      });
+    }
+    const rel = await call(relatorioEstoqueEntradas);
+    assert.equal(rel.statusCode, 200);
+    assert.deepEqual(Object.fromEntries(rel.payload.entradas.map(n => [n.numero_nota, n.fornecedor_cpf_cnpj])), {
+      1: '01234567890', 2: '12.345.678/0001-90', 3: null, 4: null
+    });
   });
 });

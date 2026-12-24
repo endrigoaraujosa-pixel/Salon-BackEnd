@@ -40,6 +40,7 @@ import {
   relatorioEstoqueHistoricoAjustes,
   relatorioEstoqueInventario,
   relatorioEstoquePerdasQuebras,
+  filtrosEntradas,
   relatorioEstoqueEntradas,
   relatorioVariacaoPreco,
   relatorioCartoes,
@@ -51,7 +52,7 @@ import { createFornecedor, deleteFornecedor, listFornecedores, listFornecedorOpt
 import { createUser, deleteUser, listUsers, updateUser } from './controllers/userController.js';
 import { heartbeat, listPresence } from './controllers/presenceController.js';
 import { listarPerfis, obterPerfil, criarPerfil, atualizarPerfil, deletarPerfil } from './controllers/perfilAcessoController.js';
-import { listEntradas, getEntradaDetail, registrarEntrada, registrarAjusteInventario, listMovimentacoes, registrarMovimentacao, registrarInventarioAssistido, listProtocolos, autorizarZeragemEstoque } from './controllers/estoqueController.js';
+import { produtosEntrada, verificarNota, ultimoCustoEntrada, listEntradas, getEntradaDetail, registrarEntrada, registrarAjusteInventario, listMovimentacoes, registrarMovimentacao, registrarInventarioAssistido, listProtocolos, autorizarZeragemEstoque } from './controllers/estoqueController.js';
 import { listMotivos, createMotivo, updateMotivo } from './controllers/motivoEstoqueController.js';
 import { addItemCarrinho, addPagamentos as addVendaPagamentos, createVenda, deleteVenda, deletePagamento as deleteVendaPagamento, getCarrinho, getVenda, listVendas, removeItemCarrinho, updateItemCarrinho, updateCliente as updateVendaCliente, updatePagamento as updateVendaPagamento, aplicarDescontoVenda } from './controllers/vendaDiretaController.js';
 import { listDescontos, createDesconto, updateDesconto, deleteDesconto, validarDescontoAutorizacao } from './controllers/descontoController.js';
@@ -256,6 +257,7 @@ app.get('/api/relatorios/estoque/sem-movimentacao', protect, requirePermission('
 app.get('/api/relatorios/estoque/historico-ajustes', protect, requirePermission('relatorios.estoque_historico_ajustes'), relatorioEstoqueHistoricoAjustes);
 app.get('/api/relatorios/estoque/inventario', protect, requirePermission('relatorios.estoque_inventario'), relatorioEstoqueInventario);
 app.get('/api/relatorios/estoque/perdas-quebras', protect, requirePermission('relatorios.estoque_perdas_quebras'), relatorioEstoquePerdasQuebras);
+app.get('/api/relatorios/estoque/entradas/filtros', protect, requirePermission('relatorios.estoque_entradas'), filtrosEntradas);
 app.get('/api/relatorios/estoque/entradas', protect, requirePermission('relatorios.estoque_entradas'), relatorioEstoqueEntradas);
 app.get('/api/relatorios/estoque/variacao-preco', protect, requirePermission('relatorios.estoque_variacao_preco'), relatorioVariacaoPreco);
 app.get('/api/relatorios/agendamentos-cancelados', protect, requirePermission('relatorios.cancelados'), relatorioAgendamentosCancelados);
@@ -404,6 +406,9 @@ app.use('/api/adquirentes', adquirenteRoutes);
 const estoqueRoutes = express.Router();
 estoqueRoutes.get('/entradas', protect, requirePermission('estoque.visualizar'), listEntradas);
 estoqueRoutes.get('/entradas/:id', protect, requirePermission('estoque.visualizar'), getEntradaDetail);
+estoqueRoutes.post('/verificar-nota', protect, requirePermission('estoque.entrada'), verificarNota);
+estoqueRoutes.get('/produtos-entrada', protect, requirePermission('estoque.entrada'), produtosEntrada);
+estoqueRoutes.get('/ultimo-custo/:id', protect, requirePermission('estoque.entrada'), ultimoCustoEntrada);
 estoqueRoutes.post('/entradas', protect, requirePermission('estoque.entrada'), registrarEntrada);
 estoqueRoutes.post('/inventario/ajuste', protect, requirePermission('estoque.ajustar'), registrarAjusteInventario);
 estoqueRoutes.post('/inventario/assistido', protect, requirePermission('estoque.inventariar'), registrarInventarioAssistido);
