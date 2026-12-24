@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { test, mock, after } from 'node:test';
+import { Sequelize } from 'sequelize';
+import { tenantStorage } from '../src/config/tenantContext.js';
+
+const db = new Sequelize('sqlite::memory:', { logging: false });
+mock.module('../src/config/db.js', { namedExports: { sequelize: db } });
+const { listFornecedorOptions } = await import('../src/controllers/fornecedorController.js');
+const { createProd, updateProd } = await import('../src/controllers/produtoController.js');
+const { createDespesa, updateDespesa } = await import('../src/controllers/despesaController.js');
+const { registrarEntrada } = await import('../src/controllers/estoqueController.js');
+
+const models = {};
+for (const name of ['Fornecedor', 'Produto', 'Despesa', 'EntradaEstoque', 'EntradaEstoqueItem', 'MovimentacaoEstoque']) {
+  models[name] = (await import(`../src/models/${name}.js`))[`get${name}Model`];
+}
+
+after(() => db.close());
+
+async function call(handler, body = {}, id) {
+  const res = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(payload) { this.payload = payload; return this; }
+  };
+  await handler({ body, params: { id, pid: id } }, res);
+  return res;
+}
+
+test('fornecedores ativos, registros históricos e entrada com atualização de estoque e financeiro', async () => {
+  await tenantStorage.run('fornecedor_test', async () => {
+    for (const getModel of Object.values(models)) await getModel().sync();
+    const active = await models.Fornecedor().create({ nome_razosocial: 'Fornecedor ativo', email: 'privado@example.test' });
+    const deleted = await models.Fornecedor().create({ nome_razosocial: 'Fornecedor removido', deletado: 'S' });
+    const options = await call(listFornecedorOptions);
+    assert.equal(options.statusCode, 200);
+    assert.deepEqual(options.payload.map(row => row.toJSON()), [
+      { id: active.id, nome_razosocial: active.nome_razosocial }
+    ]);
+
+    const productFields = { nome: 'Produto teste', categoria_id: 'categoria' };
+    const expenseFields = { descricao: 'Despesa teste', valor: 20 };
+    for (const [create, fields] of [[createProd, productFields], [createDespesa, expenseFields]]) {
+      assert.equal((await call(create, fields)).statusCode, 400);
+      assert.equal((await call(create, { ...fields, fornecedor: deleted.nome_razosocial })).statusCode, 400);
+    }
+    const product = await call(createProd, { ...productFields, fornecedor: active.nome_razosocial });
+    assert.equal(product.statusCode, 201, JSON.stringify(product.payload));
+    const productId = product.payload.id;
+    const expense = await call(createDespesa, { ...expenseFields, fornecedor: active.nome_razosocial });
+    assert.equal(expense.statusCode, 201, JSON.stringify(expense.payload));
+
+    await models.Produto().update({ fornecedor: 'Nome histórico' }, { where: { id: productId } });
+    assert.equal((await call(updateProd, { fornecedor: 'Nome histórico' }, productId)).statusCode, 200);
+    assert.equal((await call(updateProd, { fornecedor: '' }, productId)).statusCode, 400);
+    const legacyExpense = await models.Despesa().create({ ...expenseFields, fornecedor: '' });
+    assert.equal((await call(updateDespesa, { fornecedor: '' }, legacyExpense.id)).statusCode, 400);
+    assert.equal((await call(updateDespesa, { pago: true, status: 'Pago' }, legacyExpense.id)).statusCode, 200);
+    assert.equal((await call(updateDespesa, { pago: false, status: 'Aberto' }, legacyExpense.id)).statusCode, 200);
+
+    const invoice = { data_entrada: '2026-12-24', numero_nota: '101', serie_nota: '1' };
+    await models.EntradaEstoque().create({ ...invoice, fornecedor_nome: ' FORNECEDOR ATIVO ' });
+    const purchase = {
+      ...invoice,
+      fornecedor_id: active.id,
+      fornecedor_nome: 'Nome no payload',
+      natureza_operacao: 'compra_vista',
+      itens: [{ produto_id: productId, quantidade: 1.125, valor_custo: 8 }]
+    };
+    assert.equal((await call(registrarEntrada, { ...purchase, fornecedor_id: undefined })).statusCode, 400);
+    assert.equal((await call(registrarEntrada, { ...purchase, fornecedor_id: deleted.id })).statusCode, 400);
+    const duplicate = await call(registrarEntrada, purchase);
+    assert.equal(duplicate.statusCode, 400, JSON.stringify(duplicate.payload));
+    assert.match(duplicate.payload.detail, /Duplicidade/);
+    const failedPurchase = await call(registrarEntrada, {
+      ...purchase,
+      numero_nota: '102',
+      itens: [...purchase.itens, { produto_id: 'inexistente', quantidade: 1, valor_custo: 8 }]
+    });
+    assert.equal(failedPurchase.statusCode, 404);
+    assert.equal(await models.EntradaEstoque().count(), 1);
+    assert.equal(await models.MovimentacaoEstoque().count(), 0);
+
+    const result = await call(registrarEntrada, { ...purchase, numero_nota: '102' });
+    assert.equal(result.statusCode, 201, JSON.stringify(result.payload));
+    assert.equal(result.payload.entrada.fornecedor_nome, active.nome_razosocial);
+    assert.equal(result.payload.entrada.despesas[0].fornecedor, active.nome_razosocial);
+    assert.equal(result.payload.entrada.despesas[0].valor, 9);
+    assert.equal((await models.Produto().findByPk(productId)).quantidade_estoque, 1.125);
+    assert.equal(await models.MovimentacaoEstoque().count(), 1);
+  });
+});

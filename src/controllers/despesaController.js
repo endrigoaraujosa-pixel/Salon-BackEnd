@@ -1,4 +1,5 @@
 import { getDespesaModel } from "../models/Despesa.js";
+import { validarFornecedorObrigatorio } from "../services/fornecedor.js";
 const getTodayDateString = () => {
   // Return YYYY-MM-DD in local time
   return new Date().toLocaleDateString('en-CA');
@@ -37,6 +38,8 @@ const createDespesa = async (req, res) => {
     if (!req.body.descricao || !String(req.body.descricao).trim()) {
       return res.status(400).json({ detail: 'Descrição é obrigatória' });
     }
+    const erroFornecedor = await validarFornecedorObrigatorio(req.body.fornecedor);
+    if (erroFornecedor) return res.status(400).json({ detail: erroFornecedor });
 
     // Set default status based on payment field
     if (req.body.pago === true || req.body.status === 'Pago') {
@@ -96,6 +99,11 @@ const updateDespesa = async (req, res) => {
     }
     if (req.body.descricao !== undefined && (!req.body.descricao || !String(req.body.descricao).trim())) {
       return res.status(400).json({ detail: 'Descrição é obrigatória' });
+    }
+
+    if (req.body.fornecedor !== undefined) {
+      const erroFornecedor = await validarFornecedorObrigatorio(req.body.fornecedor, despesa.fornecedor);
+      if (erroFornecedor) return res.status(400).json({ detail: erroFornecedor });
     }
 
     // Payment write-off logging logic

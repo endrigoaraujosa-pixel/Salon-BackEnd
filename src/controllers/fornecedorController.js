@@ -12,6 +12,19 @@ const listFornecedores = async (req, res) => {
   }
 };
 
+const listFornecedorOptions = async (req, res) => {
+  try {
+    const options = await getFornecedorModel().findAll({
+      attributes: ['id', 'nome_razosocial'],
+      where: { deletado: 'N' },
+      order: [['nome_razosocial', 'ASC'], ['id', 'ASC']]
+    });
+    res.json(options);
+  } catch (error) {
+    res.status(500).json({ detail: error.message });
+  }
+};
+
 const createFornecedor = async (req, res) => {
   try {
     if (!req.body.nome_razosocial || !req.body.nome_razosocial.trim()) {
@@ -59,6 +72,6 @@ const deleteFornecedor = async (req, res) => {
 };
 
 export {
-  createFornecedor, deleteFornecedor, listFornecedores, updateFornecedor
+  createFornecedor, deleteFornecedor, listFornecedores, listFornecedorOptions, updateFornecedor
 };
 
