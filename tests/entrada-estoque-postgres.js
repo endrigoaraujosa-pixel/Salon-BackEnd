@@ -144,8 +144,22 @@ try {
     const porFornecedor = await consultar({numero_nota:'CONCORRENTE', fornecedor_id:outroFornecedor.id});
     assert.equal(porFornecedor.entradas[0].fornecedor_cpf_cnpj,'01234567890');
     assert.equal(porFornecedor.totais.total_valor,6);
+    const dia = deslocamento => formatAgendaDate(new Date(Date.now() + deslocamento * 86400000));
+    for (const dias of [-1, 0]) {
+      const valida = await executar(registrarEntrada, {
+        ...nota, numero_nota: 'DATA' + dias, data_emissao: dia(dias), gerar_financeiro: false
+      });
+      assert.equal(valida.code, 201);
+    }
     const saldoFinal = (await produto.reload()).quantidade_estoque;
     const despesasAntes = await Despesa.count();
+    const movimentosAntes = await MovimentacaoEstoque.count();
+    const futura = await executar(registrarEntrada, {
+      ...nota, numero_nota: 'INVALIDA', data_emissao: dia(1), data_entrada: dia(2)
+    });
+    assert.equal(futura.code, 400);
+    assert.match(futura.data.detail, /posterior à data atual/);
+    assert.equal(await MovimentacaoEstoque.count(), movimentosAntes);
     for (const invalido of [{itens:[item(1,0.01)], qtd_parcelas:2}, {gerar_financeiro:'false'}, {data_emissao:'2026-02-30'}, {data_emissao:undefined}, {data_emissao:''}, {itens:[null]}, {serie_nota:1},
       {itens:[item(1.0001,1)]}, {itens:[item(1,0.001)]}, {qtd_parcelas:-1}]) {
       assert.equal((await executar(registrarEntrada,{...nota,numero_nota:'INVALIDA',...invalido})).code,400);

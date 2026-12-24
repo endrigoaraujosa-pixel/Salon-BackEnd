@@ -212,6 +212,10 @@ const registrarEntrada = async (req, res) => {
     // A data de entrada e o horário de registro vêm do mesmo instante no servidor.
     const criado_em = new Date();
     const data_entrada = formatAgendaDate(criado_em);
+    if (data_emissao > data_entrada) {
+      await transaction.rollback();
+      return res.status(400).json({ detail: 'A data de emissão da NF não pode ser posterior à data atual.' });
+    }
     const entrada = await getEntradaEstoqueModel().create({
       fornecedor_id,
       fornecedor_nome,
