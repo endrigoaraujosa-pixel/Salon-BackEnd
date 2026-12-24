@@ -3,6 +3,7 @@ import { getEntradaEstoqueModel } from '../models/EntradaEstoque.js';
 import { getEntradaEstoqueItemModel } from '../models/EntradaEstoqueItem.js';
 import { getMovimentacaoEstoqueModel } from '../models/MovimentacaoEstoque.js';
 import { getProdutoModel } from '../models/Produto.js';
+import { getFornecedorModel } from '../models/Fornecedor.js';
 import { getMotivoMovimentacaoModel } from '../models/MotivoMovimentacao.js';
 import { getInventarioProtocoloModel } from '../models/InventarioProtocolo.js';
 import { Op } from 'sequelize';
@@ -54,7 +55,6 @@ const registrarEntrada = async (req, res) => {
   try {
     const { 
       fornecedor_id, 
-      fornecedor_nome, 
       data_entrada, 
       numero_nota, 
       serie_nota, 
@@ -68,7 +68,7 @@ const registrarEntrada = async (req, res) => {
       categoria_despesa = 'Suprimentos'
     } = req.body;
 
-    if (!fornecedor_nome || !data_entrada || !itens || !Array.isArray(itens) || itens.length === 0) {
+    if (typeof fornecedor_id !== 'string' || !fornecedor_id.trim() || !data_entrada || !Array.isArray(itens) || itens.length === 0) {
       await transaction.rollback();
       return res.status(400).json({ detail: 'Os campos Fornecedor, Data da Entrada e Itens são obrigatórios.' });
     }
@@ -83,16 +83,31 @@ const registrarEntrada = async (req, res) => {
       return res.status(400).json({ detail: 'O campo Série da Nota Fiscal é obrigatório.' });
     }
 
-    // Check composite unique index (Supplier + NF + Series) to prevent duplicate entries
+    const fornecedor = await getFornecedorModel().findOne({
+      where: { id: fornecedor_id, deletado: 'N' },
+      transaction
+    });
+    const fornecedor_nome = fornecedor?.nome_razosocial.trim();
+    if (!fornecedor_nome) {
+      await transaction.rollback();
+      return res.status(400).json({ detail: 'Selecione um fornecedor cadastrado e ativo.' });
+    }
+
+    // Include legacy entries that recorded only the supplier name.
     const duplicateQuery = {
       numero_nota: numero_nota.trim(),
-      serie_nota: serie_nota.trim()
+      serie_nota: serie_nota.trim(),
+      [Op.or]: [
+        { fornecedor_id },
+        {
+          fornecedor_id: null,
+          [Op.and]: sequelize.where(
+            sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('fornecedor_nome'))),
+            sequelize.fn('LOWER', fornecedor_nome)
+          )
+        }
+      ]
     };
-    if (fornecedor_id) {
-      duplicateQuery.fornecedor_id = fornecedor_id;
-    } else {
-      duplicateQuery.fornecedor_nome = fornecedor_nome.trim();
-    }
 
     const existingDuplicate = await getEntradaEstoqueModel().findOne({
       where: duplicateQuery,

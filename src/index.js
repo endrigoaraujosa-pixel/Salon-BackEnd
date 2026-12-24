@@ -47,7 +47,7 @@ import {
   relatorioFaturamentoDiario
 } from './controllers/reportController.js';
 import { createServ, deleteServ, listServ, updateServ } from './controllers/servicoController.js';
-import { createFornecedor, deleteFornecedor, listFornecedores, updateFornecedor } from './controllers/fornecedorController.js';
+import { createFornecedor, deleteFornecedor, listFornecedores, listFornecedorOptions, updateFornecedor } from './controllers/fornecedorController.js';
 import { createUser, deleteUser, listUsers, updateUser } from './controllers/userController.js';
 import { heartbeat, listPresence } from './controllers/presenceController.js';
 import { listarPerfis, obterPerfil, criarPerfil, atualizarPerfil, deletarPerfil } from './controllers/perfilAcessoController.js';
@@ -380,6 +380,11 @@ app.use('/api/perfis-acesso', perfilRoutes);
 // Fornecedores Routes
 const fornecedorRoutes = express.Router();
 fornecedorRoutes.get('/', protect, requirePermission(['cadastros.fornecedores', 'estoque.entrada']), listFornecedores);
+fornecedorRoutes.get('/opcoes', protect, requirePermission([
+  'cadastros.fornecedores', 'estoque.entrada', 'produtos.criar', 'produtos.editar',
+  'despesas.visualizar', 'despesas.criar', 'despesas.editar',
+  'relatorios.estoque_entradas', 'relatorios.estoque_variacao_preco'
+]), listFornecedorOptions);
 fornecedorRoutes.post('/', protect, requirePermission('cadastros.fornecedores'), createFornecedor);
 fornecedorRoutes.put('/:id', protect, requirePermission('cadastros.fornecedores'), updateFornecedor);
 fornecedorRoutes.delete('/:id', protect, requirePermission('cadastros.fornecedores'), deleteFornecedor);

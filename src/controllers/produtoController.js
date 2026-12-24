@@ -1,6 +1,7 @@
 import { getProdutoModel } from "../models/Produto.js";
 import { sequelize } from "../config/db.js";
 import { Op } from "sequelize";
+import { validarFornecedorObrigatorio } from "../services/fornecedor.js";
 
 const listProd = async (req, res) => {
   try {
@@ -74,6 +75,8 @@ const createProd = async (req, res) => {
     if (!categoria_id) {
       return res.status(400).json({ detail: 'A categoria é obrigatória' });
     }
+    const erroFornecedor = await validarFornecedorObrigatorio(req.body.fornecedor);
+    if (erroFornecedor) return res.status(400).json({ detail: erroFornecedor });
     if (uso_exclusivo_servicos && ocultar_insumos) {
       return res.status(400).json({ detail: 'Um produto não pode ser de uso exclusivo em serviços e ao mesmo tempo oculto no lançamento de insumos.' });
     }
@@ -124,6 +127,10 @@ const updateProd = async (req, res) => {
     }
     const prod = await getProdutoModel().findByPk(req.params.pid);
     if (!prod) return res.status(404).json({ detail: 'Produto não encontrado' });
+    if (req.body.fornecedor !== undefined) {
+      const erroFornecedor = await validarFornecedorObrigatorio(req.body.fornecedor, prod.fornecedor);
+      if (erroFornecedor) return res.status(400).json({ detail: erroFornecedor });
+    }
 
     const finalUsoExclusivo = uso_exclusivo_servicos !== undefined ? uso_exclusivo_servicos : prod.uso_exclusivo_servicos;
     const finalOcultarInsumos = ocultar_insumos !== undefined ? ocultar_insumos : prod.ocultar_insumos;
