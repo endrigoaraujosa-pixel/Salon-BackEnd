@@ -1,5 +1,12 @@
-import { Op } from 'sequelize';
+import { Op, literal } from 'sequelize';
 import { getClienteModel } from '../models/Cliente.js';
+
+// Acentos são removidos antes de aplicar a caixa baixa com a mesma
+// collation em todos os bancos. O id desempata nomes iguais entre páginas.
+export const ordemClientes = [
+  [literal("lower(regexp_replace(normalize(btrim(nome), NFD) COLLATE \"C\", '[\u0300-\u036f]', '', 'g'))"), 'ASC'],
+  [literal('id COLLATE "C"'), 'ASC']
+];
 
 /**
  * Busca um cliente ativo pelo número de telefone como identificador principal.

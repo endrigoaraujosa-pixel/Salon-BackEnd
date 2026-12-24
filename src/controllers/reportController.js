@@ -1,4 +1,5 @@
 import { AGENDA_TIME_ZONE, buildAgendaPeriodRange } from '../utils/agendaDateTime.js';
+import { ordemClientes } from '../utils/clienteUtils.js';
 import { allocateCardFees, calculateCardFee } from '../services/reportCardFees.js';
 import { buildDre, validDrePeriod } from '../services/dre.js';
 import { Op } from 'sequelize';
@@ -531,7 +532,7 @@ const dashboardDetail = async (req, res) => {
     if (metric === 'clientes') {
       const clientes = await getClienteModel().findAll({
         where: { deletado: 'N' },
-        order: [['nome', 'ASC']]
+        order: ordemClientes
       });
 
       if (colabId) {
