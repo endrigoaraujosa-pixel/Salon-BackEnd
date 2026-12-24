@@ -5,7 +5,7 @@ import { tenantStorage } from '../src/config/tenantContext.js';
 
 const db = new Sequelize('sqlite::memory:', { logging: false });
 mock.module('../src/config/db.js', { namedExports: { sequelize: db } });
-const { listFornecedorOptions } = await import('../src/controllers/fornecedorController.js');
+const { createFornecedor, listFornecedorOptions, updateFornecedor, deleteFornecedor } = await import('../src/controllers/fornecedorController.js');
 const { createProd, updateProd } = await import('../src/controllers/produtoController.js');
 const { createDespesa, updateDespesa } = await import('../src/controllers/despesaController.js');
 const { registrarEntrada } = await import('../src/controllers/estoqueController.js');
@@ -88,5 +88,40 @@ test('fornecedores ativos, registros históricos e entrada com atualização de 
     assert.equal(result.payload.entrada.despesas[0].valor, 9);
     assert.equal((await models.Produto().findByPk(productId)).quantidade_estoque, 1.125);
     assert.equal(await models.MovimentacaoEstoque().count(), 1);
+  });
+});
+
+test('CPF/CNPJ ignora espaços, máscara e caixa ao verificar duplicidade', async () => {
+  await tenantStorage.run('documento_fornecedor_test', async () => {
+    await models.Fornecedor().sync();
+    const original = await models.Fornecedor().create({
+      nome_razosocial: 'Fornecedor histórico',
+      cpf_cnpj: '  11.234.567/0001-01 '
+    });
+    const duplicate = await call(createFornecedor, {
+      nome_razosocial: 'Novo fornecedor',
+      cpf_cnpj: '11234567000101'
+    });
+    assert.equal(duplicate.statusCode, 409);
+    assert.match(duplicate.payload.detail, /já está cadastrado/);
+
+    const edited = await call(updateFornecedor, { cpf_cnpj: ' 11234567000101  ' }, original.id);
+    assert.equal(edited.statusCode, 200);
+    assert.equal(edited.payload.cpf_cnpj, '11234567000101');
+    const other = await call(createFornecedor, { nome_razosocial: 'Outro', cpf_cnpj: '  12.ABC.345/01DE-35 ' });
+    assert.equal(other.statusCode, 201);
+    assert.equal(other.payload.cpf_cnpj, '12.ABC.345/01DE-35');
+    assert.equal((await call(updateFornecedor, { cpf_cnpj: '12abc34501de35' }, original.id)).statusCode, 409);
+
+    assert.equal((await call(deleteFornecedor, {}, original.id)).statusCode, 200);
+    const archived = await call(createFornecedor, { nome_razosocial: 'Novo', cpf_cnpj: '11234567000101' });
+    assert.equal(archived.statusCode, 409);
+    assert.match(archived.payload.detail, /fornecedor excluído/);
+
+    for (const nome_razosocial of ['Sem documento A', 'Sem documento B']) {
+      const empty = await call(createFornecedor, { nome_razosocial, cpf_cnpj: '  ' });
+      assert.equal(empty.statusCode, 201);
+      assert.equal(empty.payload.cpf_cnpj, '');
+    }
   });
 });
