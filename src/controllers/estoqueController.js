@@ -169,7 +169,8 @@ const registrarEntrada = async (req, res) => {
       await product.update({
         quantidade_estoque: qtdAtual,
         custo_unitario: custo,
-        fornecedor: fornecedor_nome
+        fornecedor: fornecedor_nome,
+        fornecedor_id
       }, { transaction });
 
       // Save item details

@@ -5,7 +5,7 @@ import { tenantStorage } from '../src/config/tenantContext.js';
 
 const db = new Sequelize('sqlite::memory:', { logging: false });
 mock.module('../src/config/db.js', { namedExports: { sequelize: db } });
-const { listFornecedorOptions } = await import('../src/controllers/fornecedorController.js');
+const { createFornecedor, listFornecedorOptions, updateFornecedor, deleteFornecedor } = await import('../src/controllers/fornecedorController.js');
 const { createProd, updateProd } = await import('../src/controllers/produtoController.js');
 const { createDespesa, updateDespesa } = await import('../src/controllers/despesaController.js');
 const { registrarEntrada } = await import('../src/controllers/estoqueController.js');
@@ -88,5 +88,69 @@ test('fornecedores ativos, registros históricos e entrada com atualização de 
     assert.equal(result.payload.entrada.despesas[0].valor, 9);
     assert.equal((await models.Produto().findByPk(productId)).quantidade_estoque, 1.125);
     assert.equal(await models.MovimentacaoEstoque().count(), 1);
+  });
+});
+
+test('CPF/CNPJ ignora espaços, máscara e caixa ao verificar duplicidade', async () => {
+  await tenantStorage.run('documento_fornecedor_test', async () => {
+    await models.Fornecedor().sync();
+    const original = await models.Fornecedor().create({
+      nome_razosocial: 'Fornecedor histórico',
+      cpf_cnpj: '  11.234.567/0001-01 '
+    });
+    const duplicate = await call(createFornecedor, {
+      nome_razosocial: 'Novo fornecedor',
+      cpf_cnpj: '11234567000101'
+    });
+    assert.equal(duplicate.statusCode, 409);
+    assert.match(duplicate.payload.detail, /já está cadastrado/);
+
+    const edited = await call(updateFornecedor, { cpf_cnpj: ' 11234567000101  ' }, original.id);
+    assert.equal(edited.statusCode, 200);
+    assert.equal(edited.payload.cpf_cnpj, '11234567000101');
+    const other = await call(createFornecedor, { nome_razosocial: 'Outro', cpf_cnpj: '  12.ABC.345/01DE-35 ' });
+    assert.equal(other.statusCode, 201);
+    assert.equal(other.payload.cpf_cnpj, '12.ABC.345/01DE-35');
+    assert.equal((await call(updateFornecedor, { cpf_cnpj: '12abc34501de35' }, original.id)).statusCode, 409);
+
+    assert.equal((await call(deleteFornecedor, {}, original.id)).statusCode, 200);
+    const archived = await call(createFornecedor, { nome_razosocial: 'Novo', cpf_cnpj: '11234567000101' });
+    assert.equal(archived.statusCode, 409);
+    assert.match(archived.payload.detail, /fornecedor excluído/);
+
+    for (const nome_razosocial of ['Sem documento A', 'Sem documento B']) {
+      const empty = await call(createFornecedor, { nome_razosocial, cpf_cnpj: '  ' });
+      assert.equal(empty.statusCode, 201);
+      assert.equal(empty.payload.cpf_cnpj, '');
+    }
+  });
+});
+
+test('produto mantém o fornecedor selecionado quando dois cadastros têm o mesmo nome', async () => {
+  await tenantStorage.run('fornecedor_produto_documento_test', async () => {
+    await models.Fornecedor().sync();
+    await models.Produto().sync();
+    const first = await models.Fornecedor().create({ nome_razosocial: 'Fornecedor', cpf_cnpj: '11.111.111/0001-11' });
+    const second = await models.Fornecedor().create({ nome_razosocial: 'Fornecedor', cpf_cnpj: '22.222.222/0001-22' });
+    const options = {
+      status(code) { this.statusCode = code; return this; },
+      json(payload) { this.payload = payload; }
+    };
+    await listFornecedorOptions({}, options, true);
+    assert.equal(options.payload.find(row => row.id === second.id).cpf_cnpj, second.cpf_cnpj);
+
+    const created = await call(createProd, {
+      nome: 'Produto com fornecedor vinculado',
+      categoria_id: 'categoria',
+      fornecedor_id: second.id
+    });
+    assert.equal(created.statusCode, 201, JSON.stringify(created.payload));
+    const stored = await models.Produto().findByPk(created.payload.id);
+    assert.equal(stored.fornecedor_id, second.id);
+    assert.equal(stored.fornecedor, second.nome_razosocial);
+
+    assert.equal((await call(updateProd, { fornecedor_id: first.id }, stored.id)).statusCode, 200);
+    assert.equal((await stored.reload()).fornecedor_id, first.id);
+    assert.equal((await call(updateProd, { fornecedor_id: 'inexistente' }, stored.id)).statusCode, 400);
   });
 });

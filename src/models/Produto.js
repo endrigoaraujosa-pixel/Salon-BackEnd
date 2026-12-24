@@ -49,6 +49,10 @@ const Produto = sequelize.define('Produto', {
     type: DataTypes.STRING(255),
     defaultValue: ''
   },
+  fornecedor_id: {
+    type: DataTypes.STRING(36),
+    allowNull: true
+  },
   ativo: {
     type: DataTypes.BOOLEAN,
     defaultValue: true

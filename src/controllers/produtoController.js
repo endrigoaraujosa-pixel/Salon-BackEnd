@@ -2,6 +2,28 @@ import { getProdutoModel } from "../models/Produto.js";
 import { sequelize } from "../config/db.js";
 import { Op } from "sequelize";
 import { validarFornecedorObrigatorio } from "../services/fornecedor.js";
+import { getFornecedorModel } from "../models/Fornecedor.js";
+
+async function validarFornecedorProduto(dados, produto) {
+  if (dados.fornecedor_id != null) {
+    if (typeof dados.fornecedor_id !== 'string' || !dados.fornecedor_id.trim()) {
+      return 'Selecione um fornecedor cadastrado e ativo.';
+    }
+    if (dados.fornecedor_id === produto?.fornecedor_id && dados.fornecedor === produto.fornecedor) {
+      return null;
+    }
+    const fornecedor = await getFornecedorModel().findOne({
+      where: { id: dados.fornecedor_id, deletado: 'N' }
+    });
+    if (!fornecedor) return 'Selecione um fornecedor cadastrado e ativo.';
+    dados.fornecedor = fornecedor.nome_razosocial;
+    return null;
+  }
+
+  const erro = await validarFornecedorObrigatorio(dados.fornecedor, produto?.fornecedor);
+  if (!erro && dados.fornecedor !== produto?.fornecedor) dados.fornecedor_id = null;
+  return erro;
+}
 
 const listProd = async (req, res) => {
   try {
@@ -75,7 +97,7 @@ const createProd = async (req, res) => {
     if (!categoria_id) {
       return res.status(400).json({ detail: 'A categoria é obrigatória' });
     }
-    const erroFornecedor = await validarFornecedorObrigatorio(req.body.fornecedor);
+    const erroFornecedor = await validarFornecedorProduto(req.body);
     if (erroFornecedor) return res.status(400).json({ detail: erroFornecedor });
     if (uso_exclusivo_servicos && ocultar_insumos) {
       return res.status(400).json({ detail: 'Um produto não pode ser de uso exclusivo em serviços e ao mesmo tempo oculto no lançamento de insumos.' });
@@ -127,8 +149,8 @@ const updateProd = async (req, res) => {
     }
     const prod = await getProdutoModel().findByPk(req.params.pid);
     if (!prod) return res.status(404).json({ detail: 'Produto não encontrado' });
-    if (req.body.fornecedor !== undefined) {
-      const erroFornecedor = await validarFornecedorObrigatorio(req.body.fornecedor, prod.fornecedor);
+    if (req.body.fornecedor !== undefined || req.body.fornecedor_id !== undefined) {
+      const erroFornecedor = await validarFornecedorProduto(req.body, prod);
       if (erroFornecedor) return res.status(400).json({ detail: erroFornecedor });
     }
 

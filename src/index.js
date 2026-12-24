@@ -385,6 +385,8 @@ fornecedorRoutes.get('/opcoes', protect, requirePermission([
   'despesas.visualizar', 'despesas.criar', 'despesas.editar',
   'relatorios.estoque_entradas', 'relatorios.estoque_variacao_preco'
 ]), listFornecedorOptions);
+fornecedorRoutes.get('/opcoes/produtos', protect, requirePermission(['produtos.criar', 'produtos.editar']),
+  (req, res) => listFornecedorOptions(req, res, true));
 fornecedorRoutes.post('/', protect, requirePermission('cadastros.fornecedores'), createFornecedor);
 fornecedorRoutes.put('/:id', protect, requirePermission('cadastros.fornecedores'), updateFornecedor);
 fornecedorRoutes.delete('/:id', protect, requirePermission('cadastros.fornecedores'), deleteFornecedor);
