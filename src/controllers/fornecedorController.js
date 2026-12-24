@@ -61,10 +61,10 @@ const listFornecedores = async (req, res) => {
   }
 };
 
-const listFornecedorOptions = async (req, res) => {
+const listFornecedorOptions = async (req, res, includeDocument = false) => {
   try {
     const options = await getFornecedorModel().findAll({
-      attributes: ['id', 'nome_razosocial'],
+      attributes: includeDocument === true ? ['id', 'nome_razosocial', 'cpf_cnpj'] : ['id', 'nome_razosocial'],
       where: { deletado: 'N' },
       order: [['nome_razosocial', 'ASC'], ['id', 'ASC']]
     });

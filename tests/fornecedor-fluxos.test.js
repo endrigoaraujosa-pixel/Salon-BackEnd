@@ -125,3 +125,32 @@ test('CPF/CNPJ ignora espaços, máscara e caixa ao verificar duplicidade', asyn
     }
   });
 });
+
+test('produto mantém o fornecedor selecionado quando dois cadastros têm o mesmo nome', async () => {
+  await tenantStorage.run('fornecedor_produto_documento_test', async () => {
+    await models.Fornecedor().sync();
+    await models.Produto().sync();
+    const first = await models.Fornecedor().create({ nome_razosocial: 'Fornecedor', cpf_cnpj: '11.111.111/0001-11' });
+    const second = await models.Fornecedor().create({ nome_razosocial: 'Fornecedor', cpf_cnpj: '22.222.222/0001-22' });
+    const options = {
+      status(code) { this.statusCode = code; return this; },
+      json(payload) { this.payload = payload; }
+    };
+    await listFornecedorOptions({}, options, true);
+    assert.equal(options.payload.find(row => row.id === second.id).cpf_cnpj, second.cpf_cnpj);
+
+    const created = await call(createProd, {
+      nome: 'Produto com fornecedor vinculado',
+      categoria_id: 'categoria',
+      fornecedor_id: second.id
+    });
+    assert.equal(created.statusCode, 201, JSON.stringify(created.payload));
+    const stored = await models.Produto().findByPk(created.payload.id);
+    assert.equal(stored.fornecedor_id, second.id);
+    assert.equal(stored.fornecedor, second.nome_razosocial);
+
+    assert.equal((await call(updateProd, { fornecedor_id: first.id }, stored.id)).statusCode, 200);
+    assert.equal((await stored.reload()).fornecedor_id, first.id);
+    assert.equal((await call(updateProd, { fornecedor_id: 'inexistente' }, stored.id)).statusCode, 400);
+  });
+});
