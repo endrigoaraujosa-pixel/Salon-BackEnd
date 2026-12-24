@@ -17,6 +17,10 @@ const EntradaEstoque = sequelize.define('EntradaEstoque', {
     type: DataTypes.STRING(255),
     allowNull: false
   },
+  data_emissao: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
+  },
   data_entrada: {
     type: DataTypes.STRING(50),
     allowNull: false

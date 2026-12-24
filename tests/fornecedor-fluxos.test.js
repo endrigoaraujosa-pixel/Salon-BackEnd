@@ -63,6 +63,7 @@ test('fornecedores ativos, registros históricos e entrada com atualização de 
     await models.EntradaEstoque().create({ ...invoice, fornecedor_nome: ' FORNECEDOR ATIVO ' });
     const purchase = {
       ...invoice,
+      data_emissao: '2020-02-29',
       fornecedor_id: active.id,
       fornecedor_nome: 'Nome no payload',
       natureza_operacao: 'compra_vista',
@@ -87,6 +88,9 @@ test('fornecedores ativos, registros históricos e entrada com atualização de 
     assert.equal(result.payload.entrada.fornecedor_nome, active.nome_razosocial);
     assert.equal(result.payload.entrada.despesas[0].fornecedor, active.nome_razosocial);
     assert.equal(result.payload.entrada.despesas[0].valor, 9);
+    assert.equal(result.payload.entrada.data_emissao, '2020-02-29');
+    assert.equal(result.payload.entrada.despesas[0].data_documento, '2020-02-29');
+    assert.equal(result.payload.entrada.despesas[0].data_pagamento, result.payload.entrada.data_entrada);
     assert.equal((await models.Produto().findByPk(productId)).quantidade_estoque, 1.125);
     assert.equal(await models.MovimentacaoEstoque().count(), 1);
   });
@@ -163,7 +167,7 @@ test('nota fiscal só se repete com mesmo fornecedor, número e série', async (
     const b = await models.Fornecedor().create({ nome_razosocial: 'Distribuidora', cpf_cnpj: '222' });
     const produto = await models.Produto().create({ nome: 'Produto' });
     const nota = {
-      fornecedor_id: a.id, numero_nota: '123', serie_nota: '1', data_entrada: '2026-12-24',
+      fornecedor_id: a.id, numero_nota: '123', serie_nota: '1', data_emissao: '2020-02-29',
       natureza_operacao: 'compra_vista',
       itens: [{ produto_id: produto.id, quantidade: 1, valor_custo: 10 }]
     };
@@ -171,7 +175,7 @@ test('nota fiscal só se repete com mesmo fornecedor, número e série', async (
       assert.equal((await call(verificarNota, dados)).payload.duplicada, false);
       assert.equal((await call(registrarEntrada, dados)).statusCode, 201);
       assert.equal((await call(verificarNota, dados)).payload.duplicada, true);
-      const repetida = await call(registrarEntrada, { ...dados, data_entrada: '2026-12-25', numero_nota: ' ' + dados.numero_nota });
+      const repetida = await call(registrarEntrada, { ...dados, data_emissao: '2020-03-01', numero_nota: ' ' + dados.numero_nota });
       assert.equal(repetida.statusCode, 400);
       assert.equal(repetida.payload.code, 'NOTA_DUPLICADA');
       assert.match(repetida.payload.detail, /já foi cadastrada para este fornecedor/);
@@ -197,6 +201,7 @@ test('entradas exibem o documento do fornecedor vinculado sem inferir pelo nome'
     }
     const rel = await call(relatorioEstoqueEntradas);
     assert.equal(rel.statusCode, 200);
+    assert.ok(rel.payload.entradas.every(n => n.data_emissao == null && n.data_entrada === '2026-12-24'));
     assert.deepEqual(Object.fromEntries(rel.payload.entradas.map(n => [n.numero_nota, n.fornecedor_cpf_cnpj])), {
       1: '01234567890', 2: '12.345.678/0001-90', 3: null, 4: null
     });

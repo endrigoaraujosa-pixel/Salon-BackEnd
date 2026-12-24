@@ -3274,6 +3274,7 @@ const relatorioEstoqueEntradas = async (req, res) => {
 
       resultEntradas.push({
         id: entrada.id,
+        data_emissao: entrada.data_emissao,
         data_entrada: entrada.data_entrada,
         criado_em: entrada.criado_em,
         fornecedor_id: entrada.fornecedor_id,

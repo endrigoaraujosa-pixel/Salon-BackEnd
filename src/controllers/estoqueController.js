@@ -1,3 +1,4 @@
+import { formatAgendaDate } from '../utils/agendaDateTime.js';
 import { sequelize } from '../config/db.js';
 import { getEntradaEstoqueModel } from '../models/EntradaEstoque.js';
 import { getEntradaEstoqueItemModel } from '../models/EntradaEstoqueItem.js';
@@ -126,7 +127,7 @@ const registrarEntrada = async (req, res) => {
   try {
     const { 
       fornecedor_id, 
-      data_entrada, 
+      data_emissao,
       numero_nota, 
       serie_nota, 
       observacoes, 
@@ -138,9 +139,9 @@ const registrarEntrada = async (req, res) => {
       categoria_despesa = 'Suprimentos'
     } = req.body;
 
-    if (typeof fornecedor_id !== 'string' || !fornecedor_id.trim() || !data_entrada || !Array.isArray(itens) || itens.length === 0) {
+    if (typeof fornecedor_id !== 'string' || !fornecedor_id.trim() || !Array.isArray(itens) || itens.length === 0) {
       await transaction.rollback();
-      return res.status(400).json({ detail: 'Os campos Fornecedor, Data da Entrada e Itens são obrigatórios.' });
+      return res.status(400).json({ detail: 'Os campos Fornecedor e Itens são obrigatórios.' });
     }
 
     if (typeof numero_nota !== 'string' || !numero_nota.trim() || numero_nota.trim().length > 100) {
@@ -182,9 +183,13 @@ const registrarEntrada = async (req, res) => {
     const numParcelas = aPrazo && financeiro ? Number(qtd_parcelas) : 1;
     const dataValida = valor => typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(valor)
       && Number.isFinite(Date.parse(valor)) && new Date(valor).toISOString().slice(0, 10) === valor;
-    if (!dataValida(data_entrada) || (aPrazo && financeiro && vencimento_primeira_parcela && !dataValida(vencimento_primeira_parcela))) {
+    if (!dataValida(data_emissao)) {
       await transaction.rollback();
-      return res.status(400).json({ detail: 'Data de entrada ou vencimento inválido.' });
+      return res.status(400).json({ detail: 'Informe uma data de emissão válida para a nota fiscal.' });
+    }
+    if (aPrazo && financeiro && vencimento_primeira_parcela && !dataValida(vencimento_primeira_parcela)) {
+      await transaction.rollback();
+      return res.status(400).json({ detail: 'Data de vencimento inválida.' });
     }
     if (!Number.isSafeInteger(numParcelas) || numParcelas < 1 || numParcelas > 12) {
       await transaction.rollback();
@@ -204,11 +209,15 @@ const registrarEntrada = async (req, res) => {
     let totalCentavos = 0;
     const processedItens = [];
 
-    // Create the stock entry record
+    // A data de entrada e o horário de registro vêm do mesmo instante no servidor.
+    const criado_em = new Date();
+    const data_entrada = formatAgendaDate(criado_em);
     const entrada = await getEntradaEstoqueModel().create({
       fornecedor_id,
       fornecedor_nome,
+      data_emissao,
       data_entrada,
+      criado_em,
       numero_nota: numero_nota.trim(),
       serie_nota: serie_nota.trim(),
       observacoes: observacoes || '',
@@ -317,7 +326,7 @@ const registrarEntrada = async (req, res) => {
           valor: valorTotal,
           tipo: 'variavel',
           categoria: category,
-          data_documento: data_entrada,
+          data_documento: data_emissao,
           data_vencimento: data_entrada,
           data_pagamento: data_entrada,
           pago: true,
@@ -362,7 +371,7 @@ const registrarEntrada = async (req, res) => {
             valor: valParcela,
             tipo: 'variavel',
             categoria: category,
-            data_documento: data_entrada,
+            data_documento: data_emissao,
             data_vencimento: dueDateStr,
             pago: false,
             status: 'Aberto',

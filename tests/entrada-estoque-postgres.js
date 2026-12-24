@@ -1,4 +1,7 @@
 // Executar em PostgreSQL descartável com DB_DATABASE=entrada_qa.
+import Sequelize from 'sequelize';
+import migration from '../src/migrations/20261224190000-add-data-emissao-entradas-estoque.js';
+import { formatAgendaDate } from '../src/utils/agendaDateTime.js';
 import assert from 'node:assert/strict';
 import { sequelize } from '../src/config/db.js';
 import { tenantStorage } from '../src/config/tenantContext.js';
@@ -35,13 +38,18 @@ try {
     assert.equal(opcoes[0].custo_unitario, undefined);
     const fornecedor = await Fornecedor.create({ nome_razosocial: 'Fornecedor QA' });
     const item = (quantidade, valor_custo) => ({ produto_id: produto.id, quantidade, valor_custo });
-    const nota = { fornecedor_id: fornecedor.id, numero_nota: '123', serie_nota: '1', data_entrada: '2026-12-24',
+    const nota = { fornecedor_id: fornecedor.id, numero_nota: '123', serie_nota: '1', data_emissao: '2020-02-29', data_entrada: '1999-01-01',
       itens: [item(10, 10), item(5, 12)], qtd_parcelas: 3 };
     assert.equal((await executar(verificarNota, nota)).data.duplicada, false);
     const resultados = await Promise.all([executar(registrarEntrada, nota), executar(registrarEntrada, nota)]);
     assert.deepEqual(resultados.map(r => r.code).sort(), [201, 400]);
     const { entrada } = resultados.find(r => r.code === 201).data;
     assert.equal(entrada.valor_total, 160);
+    assert.equal(entrada.data_emissao, '2020-02-29');
+    assert.equal(entrada.data_entrada, formatAgendaDate(entrada.criado_em));
+    assert.notEqual(entrada.data_entrada, '1999-01-01');
+    assert.ok(entrada.despesas.every(d => d.data_documento === entrada.data_emissao));
+    assert.equal(entrada.despesas[0].data_vencimento, entrada.data_entrada);
     assert.deepEqual(entrada.despesas.map(d => d.valor), [53.34, 53.33, 53.33]);
     assert.equal((await produto.reload()).quantidade_estoque, 30);
     assert.equal(produto.custo_unitario, 12);
@@ -80,7 +88,7 @@ try {
     assert.equal((await executar(relatorioEstoqueEntradas, {})).data.totais.total_valor, 175);
     const consultar = async query => (await executar(relatorioEstoqueEntradas, {}, query)).data;
     const filtrado = await consultar({ numero_nota: ' 123 ', fornecedor_id: fornecedor.id,
-      data_inicio: '2026-12-24', data_fim: '2026-12-24' });
+      data_inicio: entrada.data_entrada, data_fim: vista.data.entrada.data_entrada });
     assert.deepEqual(filtrado.totais, { total_entradas: 2, total_itens: 3, total_quantidade: 16.25, total_valor: 165 });
     assert.deepEqual(filtrado.entradas.map(n => n.serie_nota).sort(), ['1','2']);
     for (const query of [{numero_nota:'12'}, {numero_nota:'00123'}, {numero_nota:'%'},
@@ -118,10 +126,13 @@ try {
     assert.equal(fracao.valor_total, 1.01);
     assert.deepEqual(fracao.despesas.map(d=>d.data_vencimento), ['2027-01-31','2027-02-28','2027-03-31']);
     assert.deepEqual(fracao.despesas.map(d=>d.valor), [0.35,0.33,0.33]);
-    const retro = await executar(registrarEntrada, {...nota,numero_nota:'RETRO',data_entrada:'2020-01-01',gerar_financeiro:false});
-    const registro = new Date(retro.data.entrada.criado_em).toISOString().slice(0,10);
-    assert.equal((await consultar({numero_nota:'RETRO',data_inicio:registro,data_fim:registro})).totais.total_entradas,0);
-    assert.equal((await consultar({numero_nota:'RETRO',data_inicio:'2020-01-01',data_fim:'2020-01-01'})).totais.total_valor,160);
+    const retro = await executar(registrarEntrada, {...nota,numero_nota:'RETRO',data_emissao:'2020-01-01',gerar_financeiro:false});
+    const registro = formatAgendaDate(retro.data.entrada.criado_em);
+    const relRetro = await consultar({numero_nota:'RETRO',data_inicio:registro,data_fim:registro});
+    assert.equal(relRetro.totais.total_valor,160);
+    assert.equal(relRetro.entradas[0].data_emissao,'2020-01-01');
+    assert.equal(relRetro.entradas[0].data_entrada,registro);
+    assert.equal((await consultar({numero_nota:'RETRO',data_inicio:'2020-01-01',data_fim:'2020-01-01'})).totais.total_entradas,0);
     const outroFornecedor = await Fornecedor.create({nome_razosocial:fornecedor.nome_razosocial,cpf_cnpj:'01234567890'});
     const saldoAntes = (await produto.reload()).quantidade_estoque;
     const linhas = [item(1,2), {...item(1,4), produto_id:outro.id}];
@@ -135,13 +146,28 @@ try {
     assert.equal(porFornecedor.totais.total_valor,6);
     const saldoFinal = (await produto.reload()).quantidade_estoque;
     const despesasAntes = await Despesa.count();
-    for (const invalido of [{itens:[item(1,0.01)], qtd_parcelas:2}, {gerar_financeiro:'false'}, {data_entrada:'2026-02-30'}, {itens:[null]}, {serie_nota:1},
+    for (const invalido of [{itens:[item(1,0.01)], qtd_parcelas:2}, {gerar_financeiro:'false'}, {data_emissao:'2026-02-30'}, {data_emissao:undefined}, {data_emissao:''}, {itens:[null]}, {serie_nota:1},
       {itens:[item(1.0001,1)]}, {itens:[item(1,0.001)]}, {qtd_parcelas:-1}]) {
       assert.equal((await executar(registrarEntrada,{...nota,numero_nota:'INVALIDA',...invalido})).code,400);
     }
     assert.equal((await consultar({numero_nota:'INVALIDA'})).totais.total_entradas,0);
     assert.equal((await produto.reload()).quantidade_estoque, saldoFinal);
     assert.equal(await Despesa.count(), despesasAntes);
+    // Simular o esquema anterior apenas neste banco descartável.
+    const qi = sequelize.getQueryInterface();
+    const original = sequelize.options.schema;
+    try {
+      sequelize.options.schema = schema;
+      await migration.down(qi);
+      await migration.up(qi, Sequelize);
+      const antiga = await EntradaEstoque.findByPk(entrada.id);
+      assert.equal(antiga.data_entrada, entrada.data_entrada);
+      assert.equal(antiga.data_emissao, null);
+      assert.equal(antiga.valor_total, 160);
+    } finally {
+      sequelize.options.schema = original;
+    }
+    console.log('OK: emissão, entrada automática e migração');
     console.log('OK: concorrência, documentos, filtros, datas, centavos, detalhes e movimentos');
     console.log('OK: filtros, nomes, série, custos, quantidades e totais');
     console.log('OK: estoque, duplicidade concorrente, rollback, financeiro e relatórios');
