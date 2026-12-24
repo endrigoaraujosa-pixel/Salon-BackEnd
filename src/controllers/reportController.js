@@ -3167,6 +3167,15 @@ const relatorioEstoqueEntradas = async (req, res) => {
     const documentos = new Map(fornecedores.map(f => [f.id, f.cpf_cnpj?.trim() || null]));
 
     const entradaIds = entradas.map(e => e.id);
+    // Indicador histórico de geração, independente de pagamento ou baixa posterior.
+    const contas = entradaIds.length ? await getDespesaModel().findAll({
+      attributes: ['entrada_estoque_id'],
+      where: { entrada_estoque_id: { [Op.in]: entradaIds } },
+      group: ['entrada_estoque_id'],
+      raw: true
+    }) : [];
+    const notasComConta = new Set(contas.map(conta => conta.entrada_estoque_id));
+
     let itensWhere = {};
     if (entradaIds.length > 0) {
       itensWhere.entrada_estoque_id = { [Op.in]: entradaIds };
@@ -3275,6 +3284,7 @@ const relatorioEstoqueEntradas = async (req, res) => {
       resultEntradas.push({
         id: entrada.id,
         data_emissao: entrada.data_emissao,
+        gerou_conta_pagar: notasComConta.has(entrada.id),
         data_entrada: entrada.data_entrada,
         criado_em: entrada.criado_em,
         fornecedor_id: entrada.fornecedor_id,

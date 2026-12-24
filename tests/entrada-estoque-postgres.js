@@ -90,6 +90,8 @@ try {
     const filtrado = await consultar({ numero_nota: ' 123 ', fornecedor_id: fornecedor.id,
       data_inicio: entrada.data_entrada, data_fim: vista.data.entrada.data_entrada });
     assert.deepEqual(filtrado.totais, { total_entradas: 2, total_itens: 3, total_quantidade: 16.25, total_valor: 165 });
+    assert.ok(filtrado.entradas.every(n => n.gerou_conta_pagar === true));
+    assert.ok((await consultar({})).entradas.filter(n => n.numero_nota !== '123').every(n => n.gerou_conta_pagar === false));
     assert.deepEqual(filtrado.entradas.map(n => n.serie_nota).sort(), ['1','2']);
     for (const query of [{numero_nota:'12'}, {numero_nota:'00123'}, {numero_nota:'%'},
       {numero_nota:'123', fornecedor_id:'outro'}, {numero_nota:'123', produto_id:'outro'},
@@ -151,6 +153,9 @@ try {
       });
       assert.equal(valida.code, 201);
     }
+    const zero = await executar(registrarEntrada, { ...nota, numero_nota: 'ZERO', itens: [item(1, 0)] });
+    assert.equal(zero.code, 201);
+    assert.equal((await consultar({ numero_nota: 'ZERO' })).entradas[0].gerou_conta_pagar, false);
     const saldoFinal = (await produto.reload()).quantidade_estoque;
     const despesasAntes = await Despesa.count();
     const movimentosAntes = await MovimentacaoEstoque.count();
