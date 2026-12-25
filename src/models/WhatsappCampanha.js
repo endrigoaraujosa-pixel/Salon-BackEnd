@@ -21,7 +21,7 @@ const WhatsappCampanha = sequelize.define('WhatsappCampanha', {
     type: DataTypes.STRING(50),
     allowNull: false,
     defaultValue: 'agendada'
-    // Valores: 'agendada' | 'enviando' | 'enviada' | 'cancelada' | 'parcial'
+    // Valores: 'agendada' | 'enviando' | 'pausada' | 'enviada' | 'cancelada' | 'parcial' | 'falhou'
   },
   agendado_para: {
     type: DataTypes.DATE,

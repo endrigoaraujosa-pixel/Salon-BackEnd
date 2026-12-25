@@ -15,8 +15,9 @@ import { createIndisponibilidade, listIndisponibilidades, updateIndisponibilidad
 import { desfazerPagamento, listComissoes, pagarComissao, verificarPendenciasComissoes } from './controllers/comissaoController.js';
 
 import { getTaxas, saveTaxa, deleteTaxa, getEmpresa, saveEmpresa, getPublicEmpresa, getConfiguracaoSistema, saveConfiguracaoSistema, getB2Config, saveB2Config } from './controllers/configuracaoController.js';
-import { getWhatsappConfig, saveWhatsappConfig, getWhatsappHistory, postResendReminder, postCancelReminder, postUndoCancelReminder, getLocalStatus, postLocalDisconnect, startLocalIntegration, getExternalStatus, getExternalQrCode, postCheckWhatsappNumber, listCampanhas, listDestinatariosPeriodo, getCampanha, createCampanha, cancelarCampanha } from './modules/whatsapp/whatsapp.controller.js';
+import { getWhatsappConfig, saveWhatsappConfig, getWhatsappHistory, postResendReminder, postCancelReminder, postUndoCancelReminder, getLocalStatus, postLocalDisconnect, startLocalIntegration, getExternalStatus, getExternalQrCode, postCheckWhatsappNumber, listCampanhas, listDestinatarios, listDestinatariosPeriodo, getCampanha, createCampanha, cancelarCampanha, pausarCampanha, retomarCampanha, editarCampanha } from './modules/whatsapp/whatsapp.controller.js';
 import { initLocalClient } from './modules/whatsapp/local-client.js';
+import { startCampanhasJob } from './modules/whatsapp/campanha.service.js';
 import { createDespesa, deleteDespesa, listDespesas, updateDespesa } from './controllers/despesaController.js';
 import { createReceita, deleteReceita, listReceitas, updateReceita } from './controllers/outrasReceitasController.js';
 import { createProd, deleteProd, listProd, updateProd } from './controllers/produtoController.js';
@@ -340,10 +341,14 @@ app.get('/api/configuracoes/empresa/public', getPublicEmpresa);
 // Campanhas de Mensagem em Massa
 const campanhaRoutes = express.Router();
 campanhaRoutes.get('/', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), listCampanhas);
+campanhaRoutes.get('/destinatarios', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), listDestinatarios);
 campanhaRoutes.get('/destinatarios-periodo', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), listDestinatariosPeriodo);
 campanhaRoutes.get('/:id', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), getCampanha);
 campanhaRoutes.post('/', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), createCampanha);
 campanhaRoutes.post('/:id/cancelar', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), cancelarCampanha);
+campanhaRoutes.post('/:id/pausar', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), pausarCampanha);
+campanhaRoutes.post('/:id/retomar', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), retomarCampanha);
+campanhaRoutes.patch('/:id', protect, requirePermission('configuracoes.whatsapp_mensagem_massa'), editarCampanha);
 app.use('/api/whatsapp/campanhas', campanhaRoutes);
 configRoutes.get('/motivos-estoque', protect, requirePermission(['cadastros.motivos_estoque', 'estoque.movimentar', 'estoque.entrada', 'estoque.visualizar']), listMotivos);
 configRoutes.post('/motivos-estoque', protect, requirePermission('cadastros.motivos_estoque'), createMotivo);
@@ -434,6 +439,12 @@ app.listen(PORT, async () => {
       startReminderJob();
     } else {
       console.log('[App] Worker embutido desativado via DISABLE_EMBEDDED_WORKER=true.');
+    }
+
+    if (process.env.ENABLE_EMBEDDED_CAMPAIGNS === 'true') {
+      startCampanhasJob();
+    } else if (process.env.DISABLE_EMBEDDED_WORKER !== 'true') {
+      startCampanhasJob({ somenteLocal: true });
     }
 
     // Initialize Local WhatsApp Web Client
