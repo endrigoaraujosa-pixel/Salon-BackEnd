@@ -32,7 +32,7 @@ const WhatsappCampanhaEnvio = sequelize.define('WhatsappCampanhaEnvio', {
     type: DataTypes.STRING(50),
     allowNull: false,
     defaultValue: 'pendente'
-    // Valores: 'pendente' | 'enviado' | 'falhou'
+    // Valores: 'pendente' | 'processando' | 'enviado' | 'falhou'
   },
   erro: {
     type: DataTypes.TEXT,

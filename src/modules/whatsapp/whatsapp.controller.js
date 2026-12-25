@@ -199,6 +199,14 @@ export const listCampanhas = async (req, res) => {
   }
 };
 
+export const listDestinatarios = async (req, res) => {
+  try {
+    res.json(await campanhaService.listarDestinatarios());
+  } catch (error) {
+    res.status(400).json({ detail: error.message });
+  }
+};
+
 export const listDestinatariosPeriodo = async (req, res) => {
   try {
     res.json(await campanhaService.listDestinatariosPeriodo(req.query));
@@ -210,7 +218,7 @@ export const listDestinatariosPeriodo = async (req, res) => {
 export const getCampanha = async (req, res) => {
   try {
     const { id } = req.params;
-    const result = await campanhaService.getCampanha(id);
+    const result = await campanhaService.getCampanha(id, req.query?.edicao === '1');
     res.json(result);
   } catch (error) {
     res.status(404).json({ detail: error.message });
@@ -236,6 +244,20 @@ export const cancelarCampanha = async (req, res) => {
     res.status(400).json({ detail: error.message });
   }
 };
+
+function acaoCampanha(acao) {
+  return async (req, res) => {
+    try {
+      res.json(await acao(req.params.id, req.body));
+    } catch (error) {
+      res.status(400).json({ detail: error.message });
+    }
+  };
+}
+
+export const pausarCampanha = acaoCampanha(campanhaService.pausarCampanha);
+export const retomarCampanha = acaoCampanha(campanhaService.retomarCampanha);
+export const editarCampanha = acaoCampanha(campanhaService.editarCampanha);
 
 export const postCancelReminder = async (req, res) => {
   try {
